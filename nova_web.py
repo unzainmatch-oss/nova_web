@@ -12,38 +12,60 @@ HTML = """
 <title>Nova Web Free</title>
 <style>
 body{background:#0a0a0a;color:#fff;font-family:sans-serif;text-align:center;padding:20px;margin:0}
-h1{font-size:28px;margin:20px 0}
-input{width:90%;max-width:400px;padding:14px;border-radius:12px;border:1px solid #333;background:#1a1a1a;color:#fff;margin:10px 0;font-size:16px}
-button{padding:14px 28px;border-radius:12px;border:none;background:#7c3aed;color:white;font-weight:bold;font-size:16px;cursor:pointer;margin-top:10px}
-button:active{transform:scale(0.95)}
-#resultado{margin-top:25px}
-img{max-width:100%;border-radius:15px;box-shadow:0 10px 30px rgba(0,0,0,0.5)}
-.loading{color:#aaa;margin-top:20px}
+h1{font-size:28px;margin:15px 0 5px}
+input{width:92%;max-width:420px;padding:16px;border-radius:14px;border:1px solid #333;background:#1a1a1a;color:#fff;margin:15px 0;font-size:16px}
+button{background:#7c3aed;color:#fff;border:none;padding:15px 30px;border-radius:14px;font-weight:bold;font-size:17px;margin:10px;cursor:pointer}
+#resultado img{width:100%;max-width:500px;border-radius:16px;margin-top:20px;box-shadow:0 0 30px #7c3aed44}
+.loading{margin-top:30px;color:#aaa;font-size:18px}
+.sub{color:#666;font-size:14px;margin-bottom:15px}
 </style>
 </head>
 <body>
 <h1>Nova Web ✨ FREE</h1>
-<p style="color:#888">Versión gratis sin API key</p>
-<input id="prompt" placeholder="Ej: astronauta en Marte, ultra realista...">
+<div class="sub">100% Gratis - sin claves</div>
+<input id="prompt" placeholder="Describe tu imagen, ej: gatito astronauta...">
 <br>
-<button onclick="generar()">Generar Imagen</button>
+<button onclick="generar()">GENERAR</button>
 <div id="resultado"></div>
 <script>
+let lastUrl = "";
 async function generar(){
-  const que = document.getElementById('prompt').value;
-  if(!que){ alert('Escribí algo'); return; }
-  document.getElementById('resultado').innerHTML = '<div class=loading>✨ Generando tu imagen... tarda 10 seg</div>';
-  const res = await fetch('/generar', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({prompt: que})
-  });
-  const data = await res.json();
-  if(data.url){
-    document.getElementById('resultado').innerHTML = '<img src="'+data.url+'" onload="window.scrollTo(0,document.body.scrollHeight)"><br><br><button onclick=window.open(\\''+data.url+'\\')>Descargar</button>';
-  } else {
-    document.getElementById('resultado').innerHTML = 'Error: ' + (data.error || 'no se pudo');
+  const q = document.getElementById('prompt').value;
+  if(!q){ alert('Escribí algo primero'); return; }
+  document.getElementById('resultado').innerHTML = '<div class=loading>⏳ Generando... 8-15 segundos<br><small>No cierres la página</small></div>';
+  try {
+    const res = await fetch('/generar', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({prompt: q})
+    });
+    const data = await res.json();
+    if(!data.url) throw new Error(data.error||'error');
+    lastUrl = data.url;
+    // Mostrar imagen directo en la página
+    document.getElementById('resultado').innerHTML = `
+      <img id="imgGen" src="${data.url}" alt="generada">
+      <br>
+      <button onclick="descargar()">⬇️ Descargar imagen</button>
+      <button onclick="compartir()" style="background:#222">🔗 Copiar link</button>
+    `;
+  } catch(e){
+    document.getElementById('resultado').innerHTML = '❌ Error: '+e.message;
   }
+}
+function descargar(){
+  // descarga sin salir de la pagina
+  const a = document.createElement('a');
+  a.href = lastUrl;
+  a.download = 'nova-'+Date.now()+'.jpg';
+  a.target = '_blank';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+function compartir(){
+  navigator.clipboard.writeText(lastUrl);
+  alert('Link copiado!');
 }
 </script>
 </body>
@@ -55,25 +77,24 @@ def index():
     return render_template_string(HTML)
 
 @app.route('/generar', methods=['POST'])
-def generar():
-    try:
-        data = request.get_json()
-        que = data.get('prompt', '').strip()
-        if not que:
-            return jsonify({"error": "Prompt vacio"}), 400
-        
-        # prompt mejorado para calidad HD
-        prompt_mejorado = f"{que}, ultra realistic, 8k, highly detailed, sharp focus, cinematic lighting, professional photography"
-        encoded = urllib.parse.quote(prompt_mejorado)
-        
-        # API GRATIS Pollinations - modelo FLUX (muy bueno y gratis)
-        # No necesita key
-        random_seed = os.urandom(4).hex()
-        image_url = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&model=flux&seed={random_seed}&enhance=true&nologo=true"
-        
-        return jsonify({"url": image_url})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+def generar_img():
+    data = request.get_json()
+    prompt = data.get('prompt','').strip()
+    if not prompt:
+        return jsonify({"error":"prompt vacio"}),400
+    
+    # Prompt mejorado para HD
+    full_prompt = f"{prompt}, high quality, ultra detailed, 4k, cinematic"
+    encoded = urllib.parse.quote(full_prompt)
+    
+    # SEMILLA aleatoria para que no repita la misma imagen
+    import random
+    seed = random.randint(1, 9999999)
+    
+    # URL directa de imagen GRATIS
+    image_url = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&seed={seed}&model=turbo&enhance=false&nologo=true"
+    
+    return jsonify({"url": image_url})
 
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 10000))
