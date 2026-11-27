@@ -28,15 +28,12 @@ button{padding:13px 16px;border-radius:12px;border:none;background:#7c3aed;color
 .yt-controls button{background:#222;font-size:12px;padding:8px 12px}
 .cineMode{position:fixed!important;top:0;left:0;width:100vw!important;height:100vh!important;z-index:9999;background:#000!important;display:flex;flex-direction:column}
 .cineMode iframe{height:100%!important;flex:1}
-.cmd{font-size:12px;color:#666;margin:4px 0}
 </style>
 </head>
 <body>
 <div class="header">
 <h1>NOVA</h1>
-<div style="display:flex;gap:6px">
-<button onclick="borrarMemoria()" style="background:#222;font-size:11px;padding:6px 10px">Borrar memoria</button>
-</div>
+<button onclick="borrar()" style="background:#222;font-size:11px;padding:6px 10px;border-radius:8px;border:none;color:#fff">Borrar</button>
 </div>
 <div id="chat"></div>
 <div class="inputBar">
@@ -45,146 +42,103 @@ button{padding:13px 16px;border-radius:12px;border:none;background:#7c3aed;color
 <button onclick="enviar()">➤</button>
 </div>
 <script>
-let historial = JSON.parse(localStorage.getItem('nova_historial')||'[]');
-let memoria = JSON.parse(localStorage.getItem('nova_memoria')||'{}');
+let historial = JSON.parse(localStorage.getItem('nova_hist')||'[]');
+let memoria = JSON.parse(localStorage.getItem('nova_mem')||'{}');
 const chat = document.getElementById('chat');
-
 function init(){
-  if(historial.length===0){
-    addMsg('Hola soy Nova, como puedo ayudarte?','nova');
-  }else{
-    historial.forEach(m=>addMsg(m.text, m.quien, m.html));
-  }
+  if(historial.length===0){ addMsg('Hola soy Nova, como puedo ayudarte?','nova'); }
+  else{ historial.forEach(m=>addMsg(m.text,m.quien,m.html)); }
 }
 function addMsg(text, quien, esHtml=false){
   const div=document.createElement('div');
   div.className='msg '+quien;
   if(esHtml) div.innerHTML=text; else div.innerText=text;
-  chat.appendChild(div);
-  chat.scrollTop=chat.scrollHeight;
-  // guardar
-  if(historial.length>100) historial.shift();
+  chat.appendChild(div); chat.scrollTop=chat.scrollHeight;
+  if(historial.length>80) historial.shift();
   historial.push({text, quien, html:esHtml});
-  localStorage.setItem('nova_historial', JSON.stringify(historial));
+  localStorage.setItem('nova_hist', JSON.stringify(historial));
   return div;
 }
-function extractYoutubeId(url){
-  const reg = /(?:youtube\.com.*v=|youtu\.be\/|youtube\.com\/embed\/)([^&\s?]+)/;
-  const m = url.match(reg);
-  return m?m[1]:null;
+function extractYT(url){
+  const r=/(?:youtube\\.com.*v=|youtu\\.be\\/)([^&\\s?]+)/; const m=url.match(r); return m?m[1]:null;
 }
 async function enviar(){
-  const inp=document.getElementById('prompt');
-  let texto=inp.value.trim();
-  if(!texto) return;
-  // Comandos locales
+  const inp=document.getElementById('prompt'); let texto=inp.value.trim(); if(!texto) return;
   if(texto.toLowerCase().startsWith('me llamo ')){
-    const nombre = texto.substring(9).trim();
-    memoria.nombre=nombre;
-    localStorage.setItem('nova_memoria', JSON.stringify(memoria));
-    addMsg(texto,'user');
-    addMsg(`Perfecto ${nombre}, ya me acuerdo de vos. De ahora en más te digo por tu nombre.`,'nova');
-    inp.value=''; return;
+    const nombre=texto.substring(9).trim(); memoria.nombre=nombre; localStorage.setItem('nova_mem',JSON.stringify(memoria));
+    addMsg(texto,'user'); addMsg(`Perfecto ${nombre}, ya me acuerdo de vos.`, 'nova'); inp.value=''; return;
   }
-  if(texto.toLowerCase().startsWith('recorda que ')){
-    const dato = texto.substring(11);
-    memoria.datos = memoria.datos||[]; memoria.datos.push(dato);
-    localStorage.setItem('nova_memoria', JSON.stringify(memoria));
-    addMsg(texto,'user');
-    addMsg(`Listo, recordado: "${dato}"`,'nova');
-    inp.value=''; return;
-  }
-
-  addMsg(texto,'user');
-  inp.value='';
-
-  // Si es link de youtube, modo cine directo
-  const ytId = extractYoutubeId(texto);
+  addMsg(texto,'user'); inp.value='';
+  const ytId=extractYT(texto);
   if(ytId){
-    const ytHtml = `
-      <div>Modo cine activado 🎬</div>
-      <div class="yt-box" id="box-${ytId}">
-        <iframe src="https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&modestbranding=1&rel=0&iv_load_policy=3" allowfullscreen allow="autoplay; fullscreen"></iframe>
-        <div class="yt-controls">
-          <button onclick="document.getElementById('box-${ytId}').classList.toggle('cineMode')">🎬 Modo Cine</button>
-          <button onclick="document.getElementById('box-${ytId}').querySelector('iframe').requestFullscreen()">⛶ Pantalla Completa</button>
-          <button onclick="this.closest('.msg').remove()">✕ Cerrar</button>
-        </div>
-      </div>`;
-    addMsg(ytHtml,'nova',true);
-    return;
+    const ytHtml=`Modo cine 🎬<div class="yt-box" id="box-${ytId}"><iframe src="https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&modestbranding=1&rel=0" allowfullscreen></iframe><div class="yt-controls"><button onclick="document.getElementById('box-${ytId}').classList.toggle('cineMode')">🎬 Cine</button><button onclick="document.getElementById('box-${ytId}').querySelector('iframe').requestFullscreen()">⛶ Full</button></div></div>`;
+    addMsg(ytHtml,'nova',true); return;
   }
-
   const loading=addMsg('...','nova');
   try{
-    const res=await fetch('/chat',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({message:texto, memoria:memoria, historial:historial.slice(-10)})
-    });
-    const data=await res.json();
-    loading.remove();
-    if(data.imageUrl){
-      addMsg(`${data.reply}<br><img src="${data.imageUrl}" onclick="window.open(this.src,'_blank')">`,'nova',true);
-    }else if(data.youtubeId){
-      const ytHtml = `
-        <div>${data.reply}</div>
-        <div class="yt-box" id="box-${data.youtubeId}">
-          <iframe src="https://www.youtube-nocookie.com/embed/${data.youtubeId}?autoplay=1&modestbranding=1&rel=0" allowfullscreen></iframe>
-          <div class="yt-controls">
-            <button onclick="document.getElementById('box-${data.youtubeId}').classList.toggle('cineMode')">🎬 Modo Cine</button>
-            <button onclick="document.getElementById('box-${data.youtubeId}').querySelector('iframe').requestFullscreen()">⛶ Pantalla Completa</button>
-          </div>
-        </div>`;
-      addMsg(ytHtml,'nova',true);
-    }else{
-      addMsg(data.reply,'nova');
-    }
+    const res=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:texto, memoria, historial:historial.slice(-8)})});
+    const data=await res.json(); loading.remove();
+    if(data.imageUrl){ addMsg(`${data.reply}<br><img src="${data.imageUrl}" onclick="window.open(this.src)">`,'nova',true); }
+    else if(data.youtubeId){ const h=`${data.reply}<div class="yt-box" id="box-${data.youtubeId}"><iframe src="https://www.youtube-nocookie.com/embed/${data.youtubeId}?autoplay=1&modestbranding=1&rel=0" allowfullscreen></iframe><div class="yt-controls"><button onclick="document.getElementById('box-${data.youtubeId}').classList.toggle('cineMode')">🎬 Cine</button><button onclick="document.getElementById('box-${data.youtubeId}').querySelector('iframe').requestFullscreen()">⛶ Full</button></div></div>`; addMsg(h,'nova',true); }
+    else{ addMsg(data.reply,'nova'); }
   }catch(e){ loading.innerText='Error, probá de nuevo'; }
 }
-function escuchar(){
-  const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!Rec){ alert('Usá Chrome'); return; }
-  const rec=new Rec(); rec.lang='es-AR'; rec.start();
-  rec.onresult=(e)=>{ document.getElementById('prompt').value=e.results[0][0].transcript; enviar(); };
-}
-function borrarMemoria(){
-  if(confirm('¿Borrar todo lo que recuerdo de vos?')){
-    localStorage.clear(); historial=[]; memoria={}; chat.innerHTML=''; addMsg('Hola soy Nova, como puedo ayudarte?','nova');
-  }
-}
+function escuchar(){ const Rec=window.SpeechRecognition||window.webkitSpeechRecognition; if(!Rec){alert('Usá Chrome');return;} const rec=new Rec(); rec.lang='es-AR'; rec.start(); rec.onresult=(e)=>{document.getElementById('prompt').value=e.results[0][0].transcript; enviar();}; }
+function borrar(){ if(confirm('¿Borrar memoria?')){localStorage.clear(); historial=[]; memoria={}; chat.innerHTML=''; addMsg('Hola soy Nova, como puedo ayudarte?','nova');}}
 init();
 </script>
 </body>
 </html>
 """
 
-SYSTEM_PROMPT = """
-Sos Nova, asistente personal. Hablas argentino casual. 
-Tu saludo inicial SIEMPRE es: "Hola soy Nova, como puedo ayudarte?"
-No digas "tipo Jarvis", no digas "asistente tipo". Solo sos Nova.
-
-Reglas:
-- Recordás el nombre y datos del usuario si te los da.
-- Si no sabés algo, decí "No lo tengo a mano, pero lo busco" y el sistema buscará en internet.
-- Respondé corto, útil.
-- Si te piden imagen, generala.
-"""
-
-def buscar_en_internet(query):
+def get_ia_response(prompt):
+    # Intenta 3 servidores gratis diferentes
+    # 1) Pollinations POST
     try:
-        # DuckDuckGo sin API key
-        r = requests.get(f"https://api.duckduckgo.com/?q={urllib.parse.quote(query)}&format=json&no_html=1&skip_disambig=1", timeout=8)
-        data = r.json()
-        abstract = data.get('AbstractText') or data.get('Abstract') or ""
-        if abstract:
-            return abstract
-        # fallback Wikipedia
-        r2 = requests.get(f"https://es.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(query)}", timeout=8)
-        if r2.status_code==200:
-            return r2.json().get('extract','')
-    except:
-        pass
+        r = requests.post("https://text.pollinations.ai/openai",
+            json={"model":"openai","messages":[{"role":"user","content":prompt}]}, timeout=12)
+        if r.status_code==200 and 'choices' in r.json():
+            return r.json()['choices'][0]['message']['content']
+    except: pass
+    # 2) Pollinations GET simple (mucho más estable)
+    try:
+        encoded = urllib.parse.quote(prompt[:1500])
+        r = requests.get(f"https://text.pollinations.ai/{encoded}?model=openai", timeout=12)
+        if r.status_code==200 and len(r.text)>10:
+            return r.text
+    except: pass
+    # 3) Fallback DuckDuckGo AI
+    try:
+        r = requests.get(f"https://api.duckduckgo.com/?q={urllib.parse.quote(prompt)}&format=json", timeout=8)
+        txt = r.json().get('AbstractText')
+        if txt: return txt
+    except: pass
+    return None
+
+def get_clima(ciudad="Formosa"):
+    try:
+        # wttr.in es gratis y sin key
+        r = requests.get(f"https://wttr.in/{ciudad}?format=%C+%t+%w+%h", timeout=8)
+        if r.status_code==200:
+            return f"En {ciudad} ahora: {r.text}"
+    except: pass
+    return None
+
+def buscar_web(query):
+    try:
+        r = requests.get(f"https://es.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(query)}", timeout=8)
+        if r.status_code==200:
+            j=r.json()
+            if j.get('extract'): return j['extract']
+    except: pass
+    try:
+        r = requests.get(f"https://api.duckduckgo.com/?q={urllib.parse.quote(query)}&format=json&no_html=1", timeout=8)
+        j=r.json()
+        if j.get('AbstractText'): return j['AbstractText']
+        if j.get('RelatedTopics') and len(j['RelatedTopics'])>0:
+            t=j['RelatedTopics'][0]
+            if isinstance(t,dict) and t.get('Text'): return t['Text']
+    except: pass
     return None
 
 def extract_yt_id(text):
@@ -200,79 +154,65 @@ def chat_api():
     body = request.get_json()
     user_msg = body.get('message','').strip()
     memoria = body.get('memoria',{})
-    historial = body.get('historial',[])
-    
     lower = user_msg.lower()
-    # Detectar youtube en cualquier texto
+
     yt_id = extract_yt_id(user_msg)
     if yt_id:
-        return jsonify({"reply": f"Abriendo video en modo cine:", "youtubeId": yt_id})
+        return jsonify({"reply": "Abriendo en modo cine:", "youtubeId": yt_id})
 
-    quiere_imagen = any(k in lower for k in ["imagen","foto","dibuja","crea","genera","perro","gato","paisaje"])
-
-    if quiere_imagen and len(user_msg.split()) < 20:  # si parece pedido de imagen
-        prompt_img = user_msg
-        for w in ["crea una imagen de","crea una imagen","crea un","crea","genera una imagen de","genera","imagen de","foto de","dibuja"]:
-            prompt_img = re.sub(w,"",prompt_img, flags=re.I).strip()
-        encoded = urllib.parse.quote(f"{prompt_img}, ultra detailed, photorealistic")
-        seed = random.randint(1, 999999)
-        image_url = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&seed={seed}&model=turbo&nologo=true"
-        # Respuesta con memoria
-        nombre = memoria.get('nombre','')
-        prefix = f"{nombre}, " if nombre else ""
-        reply = f"{prefix}acá tenés tu imagen de {prompt_img}"
-        return jsonify({"reply": reply, "imageUrl": image_url})
-
-    # Chat con memoria + búsqueda
-    # Construir contexto con memoria
-    mem_text = ""
-    if memoria.get('nombre'):
-        mem_text += f"El usuario se llama {memoria['nombre']}. "
-    if memoria.get('datos'):
-        mem_text += "Cosas que recordás del usuario: " + ", ".join(memoria['datos'][-5:]) + ". "
-
-    # Historial corto
-    hist_text = "\n".join([f"{h['quien']}: {h['text'][:150]}" for h in historial[-6:]])
-
-    prompt_final = f"{SYSTEM_PROMPT}\nContexto memoria: {mem_text}\nHistorial reciente:\n{hist_text}\n\nUsuario dice: {user_msg}"
-
-    reply_text = ""
-    try:
-        r = requests.post("https://text.pollinations.ai/openai",
-            json={"model":"openai","messages":[{"role":"user","content": prompt_final}]},
-            timeout=15)
-        if r.status_code==200:
-            reply_text = r.json()['choices'][0]['message']['content']
-            # Si el modelo dice no saber, buscar
-            if any(frase in reply_text.lower() for frase in ["no sé","no lo sé","no tengo información","no conozco","no estoy seguro"]):
-                buscado = buscar_en_internet(user_msg)
-                if buscado:
-                    reply_text = f"{buscado[:600]}"
+    # CLIMA - detección directa
+    if "clima" in lower or "temperatura" in lower or "como esta el dia" in lower:
+        ciudad = "Formosa"
+        if "formosa" in lower: ciudad="Formosa"
+        elif "buenos aires" in lower: ciudad="Buenos Aires"
+        clima = get_clima(ciudad)
+        if clima:
+            return jsonify({"reply": f"{clima} 🌤️\n\n¿Querés que busque el pronóstico de toda la semana?"})
         else:
-            reply_text = "Estoy acá, ¿cómo te ayudo?"
-    except:
-        # Fallback con búsqueda
-        buscado = buscar_en_internet(user_msg)
-        if buscado:
-            reply_text = buscado[:700]
+            buscado = buscar_web(f"clima {ciudad}")
+            if buscado: return jsonify({"reply": buscado})
+
+    # IMAGENES
+    if any(k in lower for k in ["imagen","foto","dibuja","crea","genera","caniche","perro","gato"] ) and len(user_msg.split())<=25:
+        # Evitar que "como estas" active imagen
+        if "como estas" not in lower and "como estás" not in lower and "clima" not in lower:
+            prompt_img = re.sub(r'crea una imagen de|genera|imagen de|foto de|dibuja','', user_msg, flags=re.I).strip()
+            if len(prompt_img)<2: prompt_img=user_msg
+            encoded = urllib.parse.quote(f"{prompt_img}, ultra detailed, photorealistic")
+            seed = random.randint(1, 999999)
+            image_url = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&seed={seed}&model=turbo&nologo=true"
+            nombre = memoria.get('nombre','')
+            pref = f"{nombre}, " if nombre else ""
+            return jsonify({"reply": f"{pref}acá tenés tu imagen de {prompt_img}", "imageUrl": image_url})
+
+    # PREGUNTAS DE MEMORIA
+    if "quien soy" in lower or "quién soy" in lower:
+        if memoria.get('nombre'): return jsonify({"reply": f"Sos {memoria['nombre']}. Me lo dijiste y lo guardé, me acuerdo de vos."})
+        else: return jsonify({"reply": "Todavía no me dijiste tu nombre. Decime 'me llamo...' y lo recuerdo para siempre."})
+    if "te acordas" in lower or "te acuerdas" in lower:
+        if memoria.get('nombre'): return jsonify({"reply": f"Sí, te llamás {memoria['nombre']}. ¿Qué más querés que recuerde?"})
+        else: return jsonify({"reply": "Estoy aprendiendo de vos. Decime tu nombre o decime 'recordá que...'."})
+
+    # RESPUESTA GENERAL con IA + fallback
+    mem_text = f"Usuario se llama {memoria['nombre']}. " if memoria.get('nombre') else ""
+    prompt_final = f"{mem_text} Usuario dice: {user_msg}. Responde como Nova, asistente amigable argentino, corto, útil. Si te preguntan como estas, responde bien y pregunta como podes ayudar."
+
+    ia = get_ia_response(prompt_final)
+    
+    if not ia:
+        # Fallback sin IA: respuestas locales inteligentes
+        if "como estas" in lower or "cómo estás" in lower or "como andas" in lower:
+            nombre = memoria.get('nombre','')
+            ia = f"Hola {nombre}! Estoy muy bien, lista para ayudarte. ¿En qué te ayudo hoy?" if nombre else "¡Hola! Estoy muy bien, gracias por preguntar. ¿Cómo puedo ayudarte hoy?"
         else:
-            # Respuesta con memoria si pregunta quien es
-            if "quien soy" in lower or "quién soy" in lower:
-                if memoria.get('nombre'):
-                    reply_text = f"Sos {memoria['nombre']}. Me dijiste que te llame así y me acuerdo."
-                else:
-                    reply_text = "Todavía no me dijiste tu nombre. Decime 'me llamo...' y me acuerdo para siempre."
-            elif "te acordas" in lower or "te acuerdas" in lower:
-                if memoria.get('datos'):
-                    reply_text = f"Sí, me acuerdo: {', '.join(memoria['datos'][-3:])}"
-                elif memoria.get('nombre'):
-                    reply_text = f"Sí, te llamás {memoria['nombre']}."
-                else:
-                    reply_text = "Me estás enseñando todavía. Decime 'recordá que...' y lo guardo."
+            # Buscar en internet
+            buscado = buscar_web(user_msg)
+            if buscado:
+                ia = buscado[:700]
             else:
-                reply_text = "Hola soy Nova, como puedo ayudarte?"
+                ia = "Hola soy Nova, como puedo ayudarte? Decime qué necesitás: puedo buscar info, crear imágenes, abrir YouTube en modo cine, o recordar cosas de vos."
 
-    return jsonify({"reply": reply_text})
+    return jsonify({"reply": ia})
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get("PORT",10000)))
