@@ -10,7 +10,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nova Neon V15</title>
+  <title>Nova Neon V15.1</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
     * { box-sizing: border-box; }
@@ -122,11 +122,14 @@ HTML_PAGE = """<!DOCTYPE html>
       overflow: hidden;
       margin-top: 8px;
       border: 2px solid #00ffff;
+      position: relative;
     }
-    .yt iframe {
+    .yt iframe,
+    .yt .yt-frame-slot {
       width: 100%;
       height: 240px;
       border: none;
+      display: block;
     }
     .yt .ctrl {
       display: flex;
@@ -134,6 +137,8 @@ HTML_PAGE = """<!DOCTYPE html>
       padding: 8px;
       background: #111;
     }
+
+    /* MODO CINE */
     .cine {
       position: fixed !important;
       inset: 0 !important;
@@ -141,13 +146,70 @@ HTML_PAGE = """<!DOCTYPE html>
       height: 100vh !important;
       z-index: 9999;
       background: #000 !important;
+      border: none !important;
+      border-radius: 0 !important;
+      margin: 0 !important;
       display: flex;
       flex-direction: column;
     }
-    .cine iframe {
+    .cine iframe,
+    .cine .yt-frame-slot {
       height: 100% !important;
       flex: 1;
     }
+    /* Ocultar barra inferior normal en modo cine para que sea inmersivo */
+    .cine .ctrl {
+      display: none;
+    }
+
+    /* BOTÓN FOCO (SOLO VISIBLE EN MODO CINE Y CUANDO NO REPRODUCE) */
+    .cinema-bulb {
+      display: none;
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 10001;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 2px solid #475569;
+      background: rgba(15, 23, 42, 0.85);
+      color: #64748b;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.8);
+      transition: opacity 0.35s ease, transform 0.25s ease, background 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .cine .cinema-bulb {
+      display: flex;
+    }
+    /* Cuando el video está reproduciéndose, el foco desaparece */
+    .cine.is-playing .cinema-bulb {
+      opacity: 0;
+      pointer-events: none;
+      transform: scale(0.85);
+    }
+    /* Estado apagado (en pausa / reposo) */
+    .cinema-bulb svg {
+      width: 26px;
+      height: 26px;
+      fill: currentColor;
+      transition: filter 0.25s ease, color 0.25s ease;
+    }
+    /* Estado encendido al hacer clic antes de salir del modo cine */
+    .cinema-bulb.bulb-on {
+      background: radial-gradient(circle, #fef08a 0%, #f59e0b 85%);
+      border-color: #fef9c3;
+      color: #78350f;
+      box-shadow: 0 0 28px #facc15, 0 0 60px rgba(250, 204, 21, 0.85);
+      transform: scale(1.12);
+    }
+    .cinema-bulb.bulb-on svg {
+      filter: drop-shadow(0 0 6px #fff);
+    }
+
     .thinking {
       display: flex;
       align-items: center;
@@ -207,7 +269,7 @@ HTML_PAGE = """<!DOCTYPE html>
 </head>
 <body>
   <div class="header">
-    <b>NOVA NEON V15</b>
+    <b>NOVA NEON V15.1</b>
     <button onclick="borrar()" style="font-size:11px;padding:6px 10px;">Borrar</button>
   </div>
   <div id="chat"></div>
@@ -217,10 +279,20 @@ HTML_PAGE = """<!DOCTYPE html>
     <button id="send">></button>
   </div>
 
+  <script src="https://www.youtube.com/iframe_api"></script>
   <script>
     let hist = JSON.parse(localStorage.getItem('nova_hist') || '[]');
     let mem = JSON.parse(localStorage.getItem('nova_mem') || '{}');
+    let ytReady = false;
+    const ytPlayers = {};
     const chat = document.getElementById('chat');
+
+    function onYouTubeIframeAPIReady() {
+      ytReady = true;
+      document.querySelectorAll('.yt[data-vid]').forEach(box => {
+        initPlayerForBox(box);
+      });
+    }
 
     function escapeHtml(str) {
       return String(str)
@@ -241,12 +313,80 @@ HTML_PAGE = """<!DOCTYPE html>
         hist.push({ t, q, html });
         localStorage.setItem('nova_hist', JSON.stringify(hist));
       }
+      if (html) {
+        d.querySelectorAll('.yt[data-vid]').forEach(box => initPlayerForBox(box));
+      }
       return d;
+    }
+
+    function initPlayerForBox(box) {
+      if (!ytReady || box.dataset.initialized === '1') return;
+      const vid = box.dataset.vid;
+      const slot = box.querySelector('.yt-frame-slot');
+      if (!vid || !slot) return;
+
+      box.dataset.initialized = '1';
+      const playerId = 'player-' + box.id;
+      slot.id = playerId;
+
+      ytPlayers[box.id] = new YT.Player(playerId, {
+        videoId: vid,
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: {
+          autoplay: 1,
+          rel: 0,
+          modestbranding: 1,
+          playsinline: 1
+        },
+        events: {
+          onStateChange: (event) => {
+            if (event.data === YT.PlayerState.PLAYING) {
+              box.classList.add('is-playing');
+            } else if (
+              event.data === YT.PlayerState.PAUSED ||
+              event.data === YT.PlayerState.ENDED
+            ) {
+              box.classList.remove('is-playing');
+            }
+          }
+        }
+      });
+    }
+
+    function enterCine(bid) {
+      const box = document.getElementById(bid);
+      if (!box) return;
+      const bulb = box.querySelector('.cinema-bulb');
+      if (bulb) bulb.classList.remove('bulb-on');
+      box.classList.add('cine');
+
+      const player = ytPlayers[bid];
+      if (player && typeof player.getPlayerState === 'function') {
+        const state = player.getPlayerState();
+        if (state === YT.PlayerState.PLAYING) {
+          box.classList.add('is-playing');
+        } else {
+          box.classList.remove('is-playing');
+        }
+      }
+    }
+
+    function prenderFocoYSalirCine(bid) {
+      const box = document.getElementById(bid);
+      if (!box) return;
+      const bulb = box.querySelector('.cinema-bulb');
+      if (bulb) {
+        bulb.classList.add('bulb-on');
+      }
+      setTimeout(() => {
+        box.classList.remove('cine');
+        if (bulb) bulb.classList.remove('bulb-on');
+      }, 320);
     }
 
     function init() {
       if (hist.length === 0) {
-        renderMsg('⚡ Hola, soy Nova Neon V15. ¿En qué te ayudo hoy?', 'nova', false, true);
+        renderMsg('⚡ Hola, soy Nova Neon V15.1. ¿En qué te ayudo hoy?', 'nova', false, true);
       } else {
         hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
       }
@@ -256,15 +396,20 @@ HTML_PAGE = """<!DOCTYPE html>
       const bid = 'yt-' + id + '-' + Date.now();
       const safeTitle = escapeHtml(title || 'Video');
       const safeSource = escapeHtml(source || 'YouTube');
+      const bulbSvg = `
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/>
+        </svg>`;
       const html = `
         <div><span class="safe">✓ ${safeSource}</span><br>${safeTitle}</div>
-        <div class="yt" id="${bid}">
-          <iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1"
-            sandbox="allow-scripts allow-same-origin allow-presentation allow-fullscreen"
-            allowfullscreen></iframe>
+        <div class="yt" id="${bid}" data-vid="${escapeHtml(id)}">
+          <button class="cinema-bulb" title="Prender luz y salir del modo cine" onclick="prenderFocoYSalirCine('${bid}')">
+            ${bulbSvg}
+          </button>
+          <div class="yt-frame-slot"></div>
           <div class="ctrl">
-            <button onclick="document.getElementById('${bid}').classList.toggle('cine')">Cine</button>
-            <button onclick="document.getElementById('${bid}').querySelector('iframe').requestFullscreen()">Full</button>
+            <button onclick="enterCine('${bid}')">Cine</button>
+            <button onclick="document.getElementById('${bid}').querySelector('iframe')?.requestFullscreen()">Full</button>
             <button onclick="document.getElementById('${bid}').remove()">X</button>
           </div>
         </div>`;
@@ -466,14 +611,13 @@ def chat_api():
         <div class="codebox">
           <div class="progTitle">🔓 ACCESO DE CREADOR CONFIRMADO</div>
           <span class="creatorBadge">CREADOR: YAMIL</span> — Modo programador activo.<br><br>
-          <b>Mejoras aplicadas en V15:</b><br>
-          • Fix del historial en localStorage al recargar la página.<br>
-          • Integración real del endpoint /chat con IA y búsqueda de videos largos.<br>
-          • Extracción segura de IDs de YouTube y manejo de timeouts.
+          <b>Mejoras aplicadas en V15.1:</b><br>
+          • Modo cine con foco inteligente que desaparece al reproducir y reaparece en pausa.<br>
+          • Al tocar el foco, se ilumina y sale del modo cine automáticamente.
         </div>
         """
         return jsonify({
-            "reply": "Acceso concedido. Acá tenés el resumen de mejoras aplicadas:",
+            "reply": "Acceso concedido. Acá tenés el resumen:",
             "progHtml": prog_html,
         })
 
