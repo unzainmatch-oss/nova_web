@@ -1,7 +1,6 @@
 import os, base64, io, random, re
 from flask import Flask, request, jsonify, render_template_string
 import requests
-from PIL import Image, ImageFilter
 
 app = Flask(__name__)
 
@@ -10,110 +9,124 @@ HTML = """
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nova Neon V28 Cine</title>
+<title>Nova Neon V30 Netflix</title>
 <style>
-body{background:#0f0a1f;color:white;font-family:sans-serif;margin:0;transition:0.3s}
-.header{display:flex;justify-content:space-between;padding:12px;background:#1a1230;border-bottom:2px solid #7c3aed;position:sticky;top:0;z-index:20}
-.tools{display:flex;gap:6px;overflow-x:auto;padding:8px;background:#15102a;border-bottom:1px solid #333}
-.tool-btn{background:#252040;border:1px solid #7c3aed;color:white;padding:6px 12px;border-radius:20px}
-.chat{padding:10px;padding-bottom:110px}
-.msg{max-width:94%;padding:12px;border-radius:16px;margin:8px 0;position:relative}
+body{background:#080510;color:white;font-family:sans-serif;margin:0}
+.header{display:flex;justify-content:space-between;padding:12px;background:#0f0a1f;border-bottom:2px solid #7c3aed;position:sticky;top:0;z-index:20}
+.tools{display:flex;gap:6px;overflow-x:auto;padding:8px;background:#15102a}
+.tool-btn{background:#252040;border:1px solid #7c3aed;color:white;padding:6px 12px;border-radius:20px;white-space:nowrap}
+.chat{padding:10px;padding-bottom:130px}
+.msg{max-width:94%;padding:12px;border-radius:16px;margin:8px 0}
 .user{background:#7c3aed;margin-left:auto}
-.bot{background:#252040}
-.video-wrap{width:100%;aspect-ratio:16/9;background:black;border-radius:12px;overflow:hidden;margin-top:10px;border:1px solid #444;position:relative}
-.video-wrap iframe{width:100%;height:100%;border:none}
-.video-actions{display:flex;gap:6px;margin-top:6px}
+.bot{background:#15102a;border:1px solid #222}
+.video-wrap{width:100%;aspect-ratio:16/9;background:black;border-radius:12px;overflow:hidden;margin-top:10px;border:1px solid #444}
+.video-wrap iframe,.video-wrap video{width:100%;height:100%;border:none}
+.video-actions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
 .mini-btn{background:#1f1a3a;border:1px solid #7c3aed;color:white;padding:5px 10px;border-radius:8px;font-size:12px}
-.cinema{position:fixed!important;top:0;left:0;right:0;bottom:0;z-index:100;background:black;display:flex;flex-direction:column;justify-content:center;padding:0!important;border-radius:0!important;max-width:100%!important}
-.cinema .video-wrap{height:100vh;aspect-ratio:auto;border:none;border-radius:0}
+/* NETFLIX STYLE */
+.netflix-row{margin-top:12px}
+.netflix-card{position:relative;width:100%;height:220px;border-radius:16px;overflow:hidden;cursor:pointer;margin-bottom:12px;border:1px solid #2a2450;box-shadow:0 8px 20px rgba(0,0,0,0.6);transition:0.2s}
+.netflix-card:active{transform:scale(0.98)}
+.netflix-card img{width:100%;height:100%;object-fit:cover}
+.netflix-overlay{position:absolute;inset:0;background:linear-gradient(to top, rgba(0,0,0,0.95) 10%, rgba(0,0,0,0.4) 50%, rgba(0,0,0,0.1) 100%)}
+.netflix-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;background:rgba(124,58,237,0.9);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:28px;backdrop-filter:blur(4px);border:2px solid white}
+.netflix-info{position:absolute;bottom:0;left:0;right:0;padding:12px}
+.netflix-title{font-weight:bold;font-size:15px;text-shadow:0 2px 4px black}
+.netflix-sub{font-size:11px;opacity:0.7;margin-top:2px}
+.cinema{position:fixed!important;top:0;left:0;right:0;bottom:0;z-index:100;background:black!important;padding:0!important;max-width:100%!important;border-radius:0!important}
+.cinema .video-wrap{height:100vh;border-radius:0}
+.eq-panel{background:#111;display:flex;gap:8px;padding:8px;border-radius:8px;margin-top:6px}
+.eq-panel label{font-size:10px;display:flex;flex-direction:column;align-items:center}
+.eq-panel input{height:80px}
 .bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:#0f0a1f;border-top:2px solid #7c3aed;z-index:30}
-input{flex:1;background:#1e1a36;border:2px solid #7c3aed;border-radius:12px;padding:10px;color:white}
+input[type=text]{flex:1;background:#1e1a36;border:2px solid #7c3aed;border-radius:12px;padding:10px;color:white}
 .img-msg{width:100%;border-radius:12px;margin-top:8px}
 </style>
 </head>
 <body>
-<div class="header"><b>NOVA NEON V28 CINE</b><button style="background:#7c3aed;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
+<div class="header"><b>NOVA NEON V30 NETFLIX</b><button style="background:#7c3aed;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
 <div class="tools">
 <button class="tool-btn" onclick="setTool('foco')">🎯 Foco HD</button>
-<button class="tool-btn" onclick="setTool('youtube')">▶️ YouTube Buscar</button>
+<button class="tool-btn" onclick="setTool('youtube')">▶️ YouTube</button>
+<button class="tool-btn" onclick="setTool('video')">🎬 Video + EQ</button>
 <button class="tool-btn" onclick="setTool('vikingo')">🪓 Vikingo</button>
 </div>
 <div id="chat" class="chat"></div>
 <div class="bar">
-<input type="file" id="file" accept="image/*" style="display:none" onchange="subirFoto(this)">
-<button onclick="document.getElementById('file').click()" style="background:#00d0a0;color:black;border-radius:12px;padding:10px 14px;border:none;font-weight:bold">📷 Foto</button>
-<input id="txt" placeholder="Buscar: Vegetta777 o pegá link..." onkeydown="if(event.key==='Enter')enviar()">
+<input type="file" id="file" accept="image/*,video/*" style="display:none" onchange="subirArchivo(this)">
+<button onclick="document.getElementById('file').click()" style="background:#00d0a0;color:black;border-radius:12px;padding:10px 14px;border:none;font-weight:bold">📷</button>
+<input id="txt" type="text" placeholder="Buscar: Vegetta777..." onkeydown="if(event.key==='Enter')enviar()">
 <button onclick="enviar()" style="background:#7c3aed;color:white;border-radius:12px;padding:10px 14px;border:none"> > </button>
 </div>
 <script>
-let fotoBase64=null, modo='auto';
+let archivoBase64=null, tipoArchivo=null, modo='auto';
 function setTool(t){ modo=t; addMsg('Modo '+t+' activado','bot'); }
-function subirFoto(input){
-  const f=input.files[0]; if(!f)return;
+function subirArchivo(input){
+  const f=input.files[0]; if(!f)return; tipoArchivo=f.type;
   const r=new FileReader();
-  r.onload=e=>{ fotoBase64=e.target.result; addMsg('Foto cargada 📷','user',null,null,fotoBase64); };
+  r.onload=e=>{ archivoBase64=e.target.result; addMsg(f.type.startsWith('video')?'Video local cargado 🎬':'Foto cargada 📷','user',null,null,f.type.startsWith('video')?null:e.target.result,f.type.startsWith('video')?e.target.result:null); };
   r.readAsDataURL(f);
 }
-function toggleCine(btn){
-  const msg=btn.closest('.msg');
-  msg.classList.toggle('cinema');
-  btn.innerText=msg.classList.contains('cinema')?'✕ Salir Cine':'🎬 Cine';
-}
-function fullScreen(btn){
-  const wrap=btn.closest('.msg').querySelector('.video-wrap');
-  if(wrap.requestFullscreen) wrap.requestFullscreen();
-}
-function addMsg(text,who,videoId=null,videos=null,img=null){
+function toggleCine(btn){ const msg=btn.closest('.msg'); msg.classList.toggle('cinema'); btn.innerText=msg.classList.contains('cinema')?'✕ Salir Cine':'🎬 Cine'; }
+function fullScreen(btn){ const wrap=btn.closest('.msg').querySelector('.video-wrap'); if(wrap.requestFullscreen) wrap.requestFullscreen(); }
+function addMsg(text,who,videoId=null,videos=null,img=null,videoSrc=null){
   const d=document.createElement('div'); d.className='msg '+who;
   const p=document.createElement('div'); p.innerText=text; d.appendChild(p);
   if(videoId){
     const wrap=document.createElement('div'); wrap.className='video-wrap';
-    // youtube-nocookie + subtitulos ES automaticos + sin anuncios extra
-    wrap.innerHTML=`<iframe src="https://www.youtube-nocookie.com/embed/${videoId}?cc_load_policy=1&cc_lang_pref=es&hl=es&modestbranding=1&rel=0&iv_load_policy=3&playsinline=1" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>`;
+    wrap.innerHTML=`<iframe src="https://www.youtube-nocookie.com/embed/${videoId}?cc_load_policy=1&cc_lang_pref=es&hl=es&modestbranding=1&rel=0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>`;
     d.appendChild(wrap);
     const actions=document.createElement('div'); actions.className='video-actions';
-    actions.innerHTML=`<button class="mini-btn" onclick="toggleCine(this)">🎬 Modo Cine</button><button class="mini-btn" onclick="fullScreen(this)">⛶ Pantalla Completa</button><button class="mini-btn" onclick="this.closest('.msg').querySelector('iframe').src+='&cc_load_policy=1'">💬 CC ES</button>`;
+    actions.innerHTML=`<button class="mini-btn" onclick="toggleCine(this)">🎬 Modo Cine</button><button class="mini-btn" onclick="fullScreen(this)">⛶ Full</button>`;
     d.appendChild(actions);
   }
   if(videos){
-    videos.forEach(v=>{
-      const card=document.createElement('div'); card.style.cssText='background:#1a1535;padding:6px;border-radius:10px;margin-top:8px;cursor:pointer;border:1px solid #333';
-      card.innerHTML=`<img src="https://img.youtube.com/vi/${v.id}/mqdefault.jpg" style="width:100%;border-radius:8px"><div style="font-size:12px;margin-top:4px">▶️ Reproducir ${v.id}</div>`;
-      card.onclick=()=>{ addMsg('Reproduciendo: '+v.id,'bot',v.id); };
-      d.appendChild(card);
+    const row=document.createElement('div'); row.className='netflix-row';
+    videos.forEach((v,i)=>{
+      const card=document.createElement('div'); card.className='netflix-card';
+      card.innerHTML=`<img src="https://img.youtube.com/vi/${v.id}/hqdefault.jpg"><div class="netflix-overlay"></div><div class="netflix-play">▶</div><div class="netflix-info"><div class="netflix-title">Video ${i+1} • ${v.id}</div><div class="netflix-sub">Tocá para reproducir en modo cine • Nova Netflix</div></div>`;
+      card.onclick=()=>addMsg('Reproduciendo en Netflix Style: '+v.id,'bot',v.id);
+      row.appendChild(card);
     });
+    d.appendChild(row);
   }
-  if(img){
-    const im=document.createElement('img'); im.src=img; im.className='img-msg'; d.appendChild(im);
-    if(who==='bot'){
-      const b=document.createElement('div'); b.className='video-actions';
-      b.innerHTML=`<button class="mini-btn" onclick="traducirFoto(this)">🌐 Traducir texto de la foto a ES</button>`;
-      d.appendChild(b);
-    }
+  if(img){ const im=document.createElement('img'); im.src=img; im.className='img-msg'; d.appendChild(im); }
+  if(videoSrc){
+    const wrap=document.createElement('div'); wrap.className='video-wrap';
+    const vid=document.createElement('video'); vid.controls=true; vid.playsInline=true; vid.src=videoSrc; wrap.appendChild(vid); d.appendChild(wrap);
+    const eq=document.createElement('div'); eq.className='eq-panel';
+    eq.innerHTML=`<label>Bass<input type="range" min="-20" max="20" value="0" data-type="bass"></label><label>Mid<input type="range" min="-20" max="20" value="0" data-type="mid"></label><label>Treble<input type="range" min="-20" max="20" value="0" data-type="treble"></label><button class="mini-btn" onclick="toggleCine(this)">🎬 Cine</button>`;
+    d.appendChild(eq);
+    setTimeout(()=>initEQ(vid, eq),500);
   }
   document.getElementById('chat').appendChild(d);
   window.scrollTo(0,document.body.scrollHeight);
   localStorage.setItem('chat',document.getElementById('chat').innerHTML);
 }
-async function traducirFoto(btn){
-  const img=btn.closest('.msg').querySelector('img').src;
-  btn.innerText='Traduciendo...';
-  const r=await fetch('/api/traducir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:img})});
-  const data=await r.json();
-  addMsg(data.text,'bot',null,null,data.image);
+function initEQ(video, panel){
+  try{
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const src=ctx.createMediaElementSource(video);
+    const bass=ctx.createBiquadFilter(); bass.type='lowshelf'; bass.frequency.value=200;
+    const mid=ctx.createBiquadFilter(); mid.type='peaking'; mid.frequency.value=1000;
+    const treble=ctx.createBiquadFilter(); treble.type='highshelf'; treble.frequency.value=3000;
+    src.connect(bass); bass.connect(mid); mid.connect(treble); treble.connect(ctx.destination);
+    panel.querySelectorAll('input').forEach(s=>{ s.oninput=()=>{ const v=parseFloat(s.value); if(s.dataset.type==='bass') bass.gain.value=v; if(s.dataset.type==='mid') mid.gain.value=v; if(s.dataset.type==='treble') treble.gain.value=v; if(ctx.state==='suspended') ctx.resume(); }; });
+  }catch(e){}
 }
 async function enviar(){
   let t=document.getElementById('txt').value.trim();
-  if(!t && !fotoBase64)return;
-  addMsg(t||'Procesar','user',null,null,fotoBase64);
+  if(!t && !archivoBase64)return;
+  addMsg(t||'Procesar','user',null,null,archivoBase64 && !tipoArchivo?.startsWith('video')?archivoBase64:null,null,archivoBase64 && tipoArchivo?.startsWith('video')?archivoBase64:null);
   document.getElementById('txt').value='';
   let endpoint='/api/generate';
   if(t.includes('youtube.com')||t.includes('youtu.be')||modo==='youtube'||t.toLowerCase().includes('vegetta')) endpoint='/api/youtube';
   else if(modo==='foco') endpoint='/api/foco';
-  const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:fotoBase64,mode:modo})});
+  if(archivoBase64 && tipoArchivo?.startsWith('video')){ archivoBase64=null; tipoArchivo=null; return; }
+  const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:archivoBase64})});
   const data=await r.json();
-  addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null);
-  fotoBase64=null; modo='auto';
+  addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null,null);
+  archivoBase64=null; tipoArchivo=null; modo='auto';
 }
 window.onload=()=>{ const c=localStorage.getItem('chat'); if(c)document.getElementById('chat').innerHTML=c; }
 </script>
@@ -121,23 +134,8 @@ window.onload=()=>{ const c=localStorage.getItem('chat'); if(c)document.getEleme
 </html>
 """
 
-def limpiar(p):
-    p=p.lower()
-    for k,v in {"sangrienta":"brillante epica","sangre":"luz roja"}.items(): p=p.replace(k,v)
-    return p
-
-def generar(prompt):
-    base=f"{limpiar(prompt)}, cinematic ultra detailed, 8k"
-    seed=random.randint(1,9999999)
-    url=f"https://image.pollinations.ai/prompt/{requests.utils.quote(base)}?width=768&height=1024&seed={seed}&model=flux&nologo=true"
-    try:
-        r=requests.get(url, timeout=35, headers={"User-Agent":"Mozilla/5.0"})
-        if r.status_code==200 and len(r.content)>5000:
-            return f"data:image/jpeg;base64,{base64.b64encode(r.content).decode()}"
-    except: pass
-    return None
-
 def buscar_youtube(query):
+    import requests, re
     try:
         url=f"https://www.youtube.com/results?search_query={requests.utils.quote(query)}"
         r=requests.get(url, timeout=10, headers={"User-Agent":"Mozilla/5.0"})
@@ -146,7 +144,7 @@ def buscar_youtube(query):
         for i in ids:
             if i not in seen:
                 seen.add(i); uniq.append(i)
-            if len(uniq)>=6: break
+            if len(uniq)>=8: break
         return [{"id":i} for i in uniq]
     except: return []
 
@@ -155,42 +153,9 @@ def index(): return render_template_string(HTML)
 
 @app.route("/api/generate", methods=["POST"])
 def gen():
+    import random, base64, requests
     d=request.json; p=d.get("prompt","vikingo")
-    return jsonify({"text":f"Creado: {p} - V28","image":generar(p)})
-
-@app.route("/api/foco", methods=["POST"])
-def foco():
-    import io
-    from PIL import Image, ImageFilter
-    d=request.json; b64=d.get("image")
-    if not b64: return jsonify({"text":"Subí foto 📷"})
     try:
-        data=b64.split(",")[1]
-        img=Image.open(io.BytesIO(base64.b64decode(data)))
-        img=img.filter(ImageFilter.UnsharpMask(radius=2, percent=150, threshold=3))
-        buf=io.BytesIO(); img.save(buf,format='JPEG', quality=95)
-        b64out=f"data:image/jpeg;base64,{base64.b64encode(buf.getvalue()).decode()}"
-        return jsonify({"text":"Foco HD mejorado 🎯 - V28","image":b64out})
-    except: return jsonify({"text":"Error foco","image":b64})
-
-@app.route("/api/youtube", methods=["POST"])
-def youtube():
-    d=request.json; prompt=d.get("prompt","")
-    m=re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", prompt)
-    if m:
-        vid=m.group(1)
-        return jsonify({"text":f"Reproduciendo en MODO CINE sin anuncios - Subtítulos ES activados","videoId":vid})
-    if prompt.strip()!="":
-        res=buscar_youtube(prompt)
-        if res: return jsonify({"text":f"Encontré {len(res)} videos de '{prompt}' - tocá para modo cine:","videos":res})
-    return jsonify({"text":"Escribí que buscar"})
-
-@app.route("/api/traducir", methods=["POST"])
-def traducir():
-    # Traduce texto de imagen - simula traduccion con el mismo generador pero en español
-    d=request.json; img=d.get("image")
-    # por ahora solo informativo - el subtitulo real lo hace YouTube
-    return jsonify({"text":"🌐 Si la foto tenía texto en inglés, decime qué dice y te lo traduzco al español. Para videos, ya tenés el botón CC ES que pone subtítulos traducidos automáticamente.","image":img})
-
-if __name__=="__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)))
+        url=f"https://image.pollinations.ai/prompt/{requests.utils.quote(p+', cinematic ultra detailed, 8k')}?width=768&height=1024&seed={random.randint(1,9999999)}&model=flux&nologo=true"
+        r=requests.get(url, timeout=30, headers={"User-Agent":"Mozilla/5.0"})
+        if r.status
