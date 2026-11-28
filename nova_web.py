@@ -107,7 +107,7 @@ def ia_mejorada(prompt, memoria=None):
         "3) Chequeá internamente que tu conclusión sea lógica, coherente y no contradiga datos previos. "
         "4) Si el usuario pide una película completa o larga, indicá que se priorizan resultados de más de 50 minutos (>3000s). "
         "5) Si te piden código o mejoras, entregá respuestas claras, completas y útiles. "
-        "Respondé en español argentino (voseo), de forma natural y directa."
+        "Respondé en español argentino (voseo), de forma natural y directa, sin usar markdown pesado si no hace falta."
     )
 
     messages = [{"role": "system", "content": system_prompt}]
@@ -149,12 +149,12 @@ HTML_PAGE = """
 <html lang="es-AR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Nova</title>
   <style>
     :root {
       --bg-dark: #070510;
-      --panel-bg: rgba(18, 12, 34, 0.92);
+      --panel-bg: rgba(18, 12, 34, 0.95);
       --neon-purple: #9d4edd;
       --neon-cyan: #00f5d4;
       --text-main: #f4f1ff;
@@ -170,9 +170,15 @@ HTML_PAGE = """
       padding: 0;
     }
 
-    html, body {
-      width: 100%;
+    html {
+      height: 100%;
+      background: var(--bg-dark);
+    }
+
+    body {
+      min-height: 100dvh;
       height: 100dvh;
+      width: 100%;
       overflow: hidden;
       background: radial-gradient(circle at top, #170b33 0%, var(--bg-dark) 70%);
       color: var(--text-main);
@@ -184,21 +190,22 @@ HTML_PAGE = """
       width: 100%;
       max-width: 720px;
       height: 100dvh;
+      max-height: 100dvh;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      padding: 10px 12px env(safe-area-inset-bottom, 10px);
-      gap: 10px;
+      padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+      gap: 8px;
     }
 
     .topbar {
-      flex-shrink: 0;
+      flex: 0 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 10px 12px;
+      padding: 9px 12px;
       border-radius: 14px;
       background: var(--panel-bg);
       border: 1px solid var(--border-soft);
@@ -223,7 +230,7 @@ HTML_PAGE = """
     }
 
     .btn-reset {
-      flex-shrink: 0;
+      flex: 0 0 auto;
       background: rgba(157, 78, 221, 0.16);
       color: var(--text-main);
       border: 1px solid rgba(157, 78, 221, 0.5);
@@ -235,21 +242,25 @@ HTML_PAGE = """
     }
 
     .chat-area {
-      flex: 1;
+      flex: 1 1 auto;
       min-height: 0;
+      width: 100%;
       overflow-y: auto;
       overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      overscroll-behavior-y: contain;
       display: flex;
       flex-direction: column;
       gap: 10px;
-      padding: 4px 2px;
-      scroll-behavior: smooth;
+      padding: 6px 4px 12px;
     }
 
     .msg-row {
       display: flex;
       width: 100%;
       min-width: 0;
+      flex-shrink: 0;
     }
 
     .msg-row.bot {
@@ -261,13 +272,13 @@ HTML_PAGE = """
     }
 
     .bubble {
-      max-width: 88%;
+      max-width: 90%;
       min-width: 0;
       padding: 10px 13px;
       border-radius: 15px;
       font-size: 0.92rem;
-      line-height: 1.42;
-      word-wrap: break-word;
+      line-height: 1.45;
+      word-break: break-word;
       overflow-wrap: anywhere;
       white-space: pre-wrap;
     }
@@ -302,7 +313,7 @@ HTML_PAGE = """
     }
 
     .composer-wrap {
-      flex-shrink: 0;
+      flex: 0 0 auto;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -315,14 +326,14 @@ HTML_PAGE = """
     }
 
     .prompt-input {
-      flex: 1;
+      flex: 1 1 auto;
       min-width: 0;
       width: 100%;
       background: transparent;
       border: none;
       outline: none;
       color: var(--text-main);
-      font-size: 0.92rem;
+      font-size: 16px;
       padding: 6px 4px;
     }
 
@@ -332,7 +343,7 @@ HTML_PAGE = """
     }
 
     .icon-btn {
-      flex-shrink: 0;
+      flex: 0 0 auto;
       height: 36px;
       padding: 0 10px;
       border-radius: 11px;
@@ -352,25 +363,6 @@ HTML_PAGE = """
       border: none;
       color: #070510;
       min-width: 38px;
-    }
-
-    @media (max-width: 420px) {
-      .app-shell {
-        padding: 8px 8px env(safe-area-inset-bottom, 8px);
-        gap: 8px;
-      }
-
-      .bubble {
-        max-width: 92%;
-        font-size: 0.88rem;
-        padding: 9px 11px;
-      }
-
-      .icon-btn {
-        height: 34px;
-        padding: 0 8px;
-        font-size: 0.74rem;
-      }
     }
   </style>
 </head>
@@ -412,6 +404,12 @@ HTML_PAGE = """
 
     let historial = [];
 
+    function bajarAlFinal() {
+      requestAnimationFrame(() => {
+        chatArea.scrollTop = chatArea.scrollHeight;
+      });
+    }
+
     function agregarMensaje(texto, quien = "bot", video = null) {
       const row = document.createElement("div");
       row.className = `msg-row ${quien}`;
@@ -432,7 +430,7 @@ HTML_PAGE = """
 
       row.appendChild(bubble);
       chatArea.appendChild(row);
-      chatArea.scrollTop = chatArea.scrollHeight;
+      bajarAlFinal();
     }
 
     btnReset.addEventListener("click", () => {
@@ -454,7 +452,7 @@ HTML_PAGE = """
       loadingRow.className = "msg-row bot";
       loadingRow.innerHTML = `<div class="bubble">Pensando...</div>`;
       chatArea.appendChild(loadingRow);
-      chatArea.scrollTop = chatArea.scrollHeight;
+      bajarAlFinal();
 
       try {
         const res = await fetch("/chat", {
@@ -519,7 +517,6 @@ def chat():
 
     q_lower = prompt.lower()
 
-    # Si pide mejorar su programación para pensar / razonar mejor como cerebro real
     pide_mejora_razonamiento = (
         ("mejorar" in q_lower or "mejora" in q_lower or "programacion" in q_lower or "programación" in q_lower)
         and ("razonamiento" in q_lower or "razonar" in q_lower or "pensar" in q_lower or "cerebro" in q_lower)
