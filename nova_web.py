@@ -18,6 +18,14 @@ HEADERS_WEB = {
     "Accept-Language": "es-AR,es;q=0.9,en;q=0.8"
 }
 
+ESTILOS_PROMPTS = {
+    "": "",
+    "neon": "glowing neon light outlines and vibrant cyan/magenta neon rim lighting around the subject on a dark moody scene",
+    "anime": "high quality Japanese anime illustration style, expressive linework, vivid colors, cinematic lighting",
+    "lapiz": "detailed hand-drawn graphite pencil sketch on textured paper, fine shading and clean line art",
+    "cyberpunk": "futuristic cyberpunk aesthetic, neon city glow, high-tech atmosphere, dramatic contrast"
+}
+
 def cargar_memoria():
     with MEMORIA_LOCK:
         if not os.path.exists(MEMORIA_FILE):
@@ -54,11 +62,12 @@ body{background:#050510;color:#e8e8ff;font-family:system-ui;display:flex;flex-di
 .msg{max-width:92%;padding:12px 15px;border-radius:16px;font-size:15px;white-space:pre-wrap;word-break:break-word}
 .user{align-self:flex-end;background:linear-gradient(135deg,#6d28d9,#8b5cf6)}
 .nova{align-self:flex-start;background:rgba(23,23,42,0.92);border:1px solid #8b5cf6}
-.attachBar{display:none;align-items:center;gap:10px;padding:8px 12px;background:#121226;border-top:1px solid #8b5cf6}
+.attachBar{display:none;align-items:center;gap:8px;padding:8px 12px;background:#121226;border-top:1px solid #8b5cf6;flex-wrap:wrap}
 .attachBar.active{display:flex}
 .attachBar img{width:46px;height:46px;object-fit:cover;border-radius:8px;border:1px solid #00ffff}
+select{padding:8px 10px;border-radius:10px;border:1px solid #00ffff;background:#1c1c30;color:#fff;font-size:12px;outline:none}
 .inputBar{position:sticky;bottom:0;display:flex;gap:6px;padding:10px;background:#0d0d1a;border-top:2px solid #00ffff;z-index:20;flex-wrap:wrap}
-input{flex:1;min-width:140px;padding:12px;border-radius:12px;border:2px solid #8b5cf6;background:#1c1c30;color:#fff;outline:none;font-size:15px}
+input{flex:1;min-width:130px;padding:12px;border-radius:12px;border:2px solid #8b5cf6;background:#1c1c30;color:#fff;outline:none;font-size:15px}
 button{padding:11px 13px;border-radius:12px;border:2px solid #8b5cf6;background:linear-gradient(135deg,#6d28d9,#4c1d95);color:#fff;font-weight:bold;cursor:pointer;font-size:13px}
 button.listening{background:linear-gradient(135deg,#dc2626,#991b1b);border-color:#ff6b6b;box-shadow:0 0 14px #ef4444}
 .yt{background:#000;border-radius:12px;overflow:hidden;margin-top:8px;border:2px solid #00ffff;position:relative}
@@ -83,6 +92,13 @@ button.listening{background:linear-gradient(135deg,#dc2626,#991b1b);border-color
 <div class="attachBar" id="attachBar">
   <img id="attachThumb" src="" alt="preview">
   <span id="attachName" style="font-size:12px;color:#00ffff;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Foto lista</span>
+  <select id="estiloSelect" title="Estilo rápido">
+    <option value="">Estilo: Normal</option>
+    <option value="neon">Neón</option>
+    <option value="anime">Anime</option>
+    <option value="lapiz">Lápiz</option>
+    <option value="cyberpunk">Cyberpunk</option>
+  </select>
   <button onclick="limpiarAdjunto()" style="padding:6px 10px;font-size:11px">Quitar</button>
 </div>
 
@@ -198,6 +214,7 @@ const btnFoto = document.getElementById('btnFoto');
 const attachBar = document.getElementById('attachBar');
 const attachThumb = document.getElementById('attachThumb');
 const attachName = document.getElementById('attachName');
+const estiloSelect = document.getElementById('estiloSelect');
 
 btnFoto.addEventListener('click', () => fileInput.click());
 
@@ -251,6 +268,7 @@ fileInput.addEventListener('change', async () => {
 function limpiarAdjunto(){
   fotoAdjuntaDataUrl = null;
   fileInput.value = '';
+  estiloSelect.value = '';
   attachBar.classList.remove('active');
 }
 
@@ -304,11 +322,13 @@ async function enviar(){
   const inp = document.getElementById('inp');
   const txt = inp.value.trim();
   const imgActual = fotoAdjuntaDataUrl;
+  const estiloActual = estiloSelect.value;
 
   if(!txt && !imgActual) return;
 
+  const etiquetaEstilo = estiloActual ? ` [Estilo: ${estiloSelect.options[estiloSelect.selectedIndex].text}]` : '';
   if(imgActual){
-    const userHtml = `${txt ? escapeHtml(txt) + '<br>' : ''}<img class="prev-img" src="${imgActual}" alt="Foto enviada">`;
+    const userHtml = `${txt ? escapeHtml(txt) : 'Editar foto'}${escapeHtml(etiquetaEstilo)}<br><img class="prev-img" src="${imgActual}" alt="Foto enviada">`;
     renderMsg(userHtml, 'user', true, true);
   } else {
     renderMsg(txt, 'user');
@@ -322,8 +342,9 @@ async function enviar(){
 
   try{
     const payload = {
-      message: txt || 'Editá esta foto manteniendo el sujeto principal y agregá estilo neón dibujado',
-      image: imgActual || null
+      message: txt || 'Editá esta foto manteniendo el sujeto principal',
+      image: imgActual || null,
+      style: estiloActual || ''
     };
     const r = await fetch('/chat', {
       method: 'POST',
@@ -363,7 +384,7 @@ async function borrar(){
 
 function init(){
   if(hist.length === 0){
-    renderMsg('⚡ V20.1 NEON FULL - Fotos optimizadas, Voz MIC y YouTube directo', 'nova', false, true);
+    renderMsg('⚡ V21.0 NEON ESTILOS - Selector rápido, Voz MIC y YouTube directo', 'nova', false, true);
   } else {
     hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
   }
@@ -503,54 +524,53 @@ def traducir_a_prompt_ingles(texto_es: str) -> str:
         pass
     return texto_es
 
-def describir_foto_con_ia(image_data_url: str, instruccion_usuario: str) -> str:
+def describir_foto_con_ia(image_data_url: str, instruccion_usuario: str) -> tuple[str, bool]:
     prompt_vision = (
-        "Analyze this image in detail: main subject (animal, person, object), fur/clothing colors, "
-        "pose/action, background, and composition. Then describe how to apply this exact edit: "
-        f"'{instruccion_usuario}'. Keep the main subject and pose recognizable. Write the final prompt in English."
+        "Look closely at this image. Describe ONLY what is actually visible: "
+        "subject, pose, clothing/armor, objects, background, and colors. "
+        f"Then describe how to apply this edit while keeping the exact same subject, pose, and composition: '{instruccion_usuario}'. "
+        "Output ONLY a concise English image prompt."
     )
-    payloads = [
-        {
-            "model": "openai",
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt_vision},
-                        {"type": "image_url", "image_url": {"url": image_data_url}}
-                    ]
-                }
-            ]
-        },
-        {
-            "model": "openai-large",
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt_vision},
-                        {"type": "image_url", "image_url": {"url": image_data_url}}
-                    ]
-                }
-            ]
-        }
-    ]
-    for p in payloads:
+
+    modelos_a_probar = ["openai", "openai-large", "gemini", "claude"]
+    for modelo in modelos_a_probar:
         try:
-            r = requests.post("https://text.pollinations.ai/openai", json=p, timeout=25)
+            r = requests.post(
+                "https://text.pollinations.ai/openai",
+                json={
+                    "model": modelo,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt_vision},
+                                {"type": "image_url", "image_url": {"url": image_data_url}}
+                            ]
+                        }
+                    ]
+                },
+                timeout=18
+            )
             if r.status_code == 200:
                 ch = r.json().get("choices") or []
                 txt = (ch[0]["message"]["content"] or "").strip() if ch else ""
-                if txt and len(txt) > 25 and "i cannot" not in txt.lower():
-                    return txt
+                bajo = txt.lower()
+                if (
+                    len(txt) > 30
+                    and "i cannot" not in bajo
+                    and "as an ai" not in bajo
+                    and "no image" not in bajo
+                ):
+                    return txt, True
         except Exception:
             continue
 
     instruccion_en = traducir_a_prompt_ingles(instruccion_usuario)
-    return (
-        f"Keep the exact subject, pose, and composition from the reference photo. "
-        f"Apply edit: {instruccion_en}. High detail, clean composition."
+    fallback_prompt = (
+        f"Edit based on user's reference photo: {instruccion_en}. "
+        f"Single cohesive image, no watermark, high detail."
     )
+    return fallback_prompt, False
 
 def generar_imagen_url(prompt_final: str, ref_image_url: str = None) -> str:
     seed = abs(hash(prompt_final)) % 999999
@@ -624,6 +644,8 @@ def chat_api():
     body = request.get_json(silent=True) or {}
     msg = (body.get("message") or "").strip()
     img_data_url = body.get("image")
+    estilo_key = (body.get("style") or "").strip().lower()
+    estilo_desc = ESTILOS_PROMPTS.get(estilo_key, "")
     lower = msg.lower()
 
     if not msg and not img_data_url:
@@ -635,21 +657,32 @@ def chat_api():
         return jsonify({"reply": "No puedo mandar mensajes automáticos a números. Usá el botón verde WhatsApp del video para compartir vos."})
 
     if img_data_url and img_data_url.startswith("data:image/"):
-        instruccion = msg or "Editá esta foto manteniendo el sujeto principal y agregá estilo neón dibujado"
-        descripcion_visual = describir_foto_con_ia(img_data_url, instruccion)
+        instruccion_base = msg or "Editá esta foto manteniendo el sujeto principal"
+        instruccion_completa = f"{instruccion_base}. {estilo_desc}".strip() if estilo_desc else instruccion_base
+
+        descripcion_visual, vio_foto = describir_foto_con_ia(img_data_url, instruccion_completa)
+        extra_estilo = f", {estilo_desc}" if estilo_desc else ""
         prompt_con_estilo = (
-            f"{descripcion_visual}, single cohesive scene, no collage, no split grid, "
-            f"preserve subject identity and pose"
+            f"{descripcion_visual}{extra_estilo}, single scene, no split screen, no collage"
         )
         img_out = generar_imagen_url(prompt_con_estilo)
+
+        aviso = ""
+        if not vio_foto:
+            aviso = " (Nota: el analizador de fotos no pudo leer los detalles de tu imagen esta vez, así que se generó según tu texto y estilo)."
+
+        detalle_estilo = f" [{estilo_key.upper()}]" if estilo_key else ""
         return jsonify({
             "imageUrl": img_out,
-            "source": "NOVA FOTO EDIT",
-            "reply": f"Listo, apliqué: «{instruccion}» a partir de tu foto."
+            "source": f"NOVA FOTO EDIT{detalle_estilo}",
+            "reply": f"Resultado para: «{instruccion_base}»{aviso}"
         })
 
     if es_pedido_de_imagen(lower):
-        prompt_en = traducir_a_prompt_ingles(msg)
+        texto_img = f"{msg}. {estilo_desc}".strip() if estilo_desc else msg
+        prompt_en = traducir_a_prompt_ingles(texto_img)
+        if estilo_desc:
+            prompt_en = f"{prompt_en}, {estilo_desc}"
         img_out = generar_imagen_url(prompt_en)
         return jsonify({
             "imageUrl": img_out,
