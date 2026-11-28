@@ -1,584 +1,495 @@
 import os
 import urllib.parse
 import requests
-from flask import Flask, request, jsonify, render_template_string
+from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-
-def buscar__largo(q, solo_largas=False, min_segundos=3000):
-    """
-    Busca videos en instancias de Piped.
-    Si solo_largas=True, filtra videos con duración >= min_segundos (3000s = 50 min).
-    Retorna: (video_id, titulo, etiqueta) o (None, None, None).
-    """
-    if not q or not q.strip():
-        return None, None, None
-
-    servidores = [
-        "https://pipedapi.kavin.rocks/search?q={}&filter=videos",
-        "https://pipedapi.adminforge.de/search?q={}&filter=videos",
-        "https://api.piped.private.coffee/search?q={}&filter=videos",
-    ]
-
-    consulta_codificada = urllib.parse.quote(q.strip())
-
-    for url_template in servidores:
-        try:
-            url = url_template.format(consulta_codificada)
-            r = requests.get(url, timeout=10)
-            if r.status_code != 200:
-                continue
-
-            data = r.json()
-            items = data.get("items", [])[:25]
-            filtrados = []
-
-            for it in items:
-                if not isinstance(it, dict) or it.get("type") != "stream":
-                    continue
-
-                dur = it.get("duration") or 0
-                if not isinstance(dur, (int, float)):
-                    dur = 0
-
-                if solo_largas and dur < min_segundos:
-                    continue
-
-                raw_url = it.get("url", "")
-                if not raw_url:
-                    continue
-
-                if "v=" in raw_url:
-                    vid = raw_url.split("v=")[-1].split("&")[0]
-                else:
-                    vid = raw_url.strip("/").split("/")[-1]
-
-                if not vid:
-                    continue
-
-                titulo = it.get("title") or "Sin título"
-                filtrados.append((vid, titulo, int(dur)))
-
-            if filtrados:
-                filtrados.sort(key=lambda x: x[2], reverse=True)
-                mejor_vid, mejor_titulo, mejor_dur = filtrados[0]
-                minutos = mejor_dur // 60
-                etiqueta = f"NEON {minutos}min Seguro"
-                return mejor_vid, mejor_titulo, etiqueta
-
-        except (requests.RequestException, ValueError, KeyError):
-            continue
-
-    return None, None, None
-
-
-def respuesta_razonamiento_cerebral():
-    """
-    Respuesta estructurada cuando se pide mejorar la programación para pensar
-    y razonar de forma más profunda y similar a un cerebro humano.
-    """
-    return (
-        "Para que piense y razone más como un cerebro real, la mejora no es solo responder rápido, "
-        "sino procesar en capas antes de hablar:\n"
-        "1. Comprensión y contexto: separar qué se pide exactamente, qué se da por supuesto y qué falta.\n"
-        "2. Descomposición del problema: partir lo complejo en pasos chicos y ordenados.\n"
-        "3. Generación y contraste de hipótesis: pensar más de una explicación o solución y comparar pros/contras.\n"
-        "4. Autocrítica y verificación: revisar si hay contradicciones, saltos lógicos o errores antes de concluir.\n"
-        "5. Memoria y aprendizaje: guardar solo lo útil y conectar ideas nuevas con lo que ya sabés.\n\n"
-        "Si querés, lo aplicamos directo en código usando cadena de pensamiento interna, "
-        "verificación de pasos y memoria estructurada."
-    )
-
-
-def ia_mejorada(prompt, memoria=None):
-    """
-    Envía el prompt a Pollinations con un razonamiento tipo 'cerebro real':
-    analiza intención, descompone el problema, evalúa alternativas y verifica coherencia.
-    """
-    memoria_texto = memoria if memoria else "Sin memoria previa."
-
-    system_prompt = (
-        "Sos Nova, creada por Yamil. "
-        f"Memoria actual: {memoria_texto}. "
-        "Tu forma de pensar y razonar debe imitar un razonamiento humano profundo y ordenado: "
-        "1) Entendé la intención real y el contexto antes de responder. "
-        "2) Descomponé el problema paso a paso, evaluando causas, consecuencias y alternativas. "
-        "3) Chequeá internamente que tu conclusión sea lógica, coherente y no contradiga datos previos. "
-        "4) Si el usuario pide una película completa o larga, indicá que se priorizan resultados de más de 50 minutos (>3000s). "
-        "5) Si te piden código o mejoras, entregá respuestas claras, completas y útiles. "
-        "Respondé en español argentino (voseo), de forma natural y directa, sin usar markdown pesado si no hace falta."
-    )
-
-    messages = [{"role": "system", "content": system_prompt}]
-
-    if isinstance(memoria, list):
-        for msg in memoria[-8:]:
-            if isinstance(msg, dict) and "role" in msg and "content" in msg:
-                messages.append({"role": msg["role"], "content": str(msg["content"])})
-
-    messages.append({"role": "user", "content": prompt})
-
-    payload = {
-        "model": "openai",
-        "messages": messages,
-    }
-
-    for _ in range(2):
-        try:
-            r = requests.post(
-                "https://text.pollinations.ai/openai",
-                json=payload,
-                timeout=25,
-            )
-            if r.status_code == 200:
-                data = r.json()
-                choices = data.get("choices", [])
-                if choices and "message" in choices[0]:
-                    contenido = choices[0]["message"].get("content", "")
-                    if contenido:
-                        return contenido.strip()
-        except (requests.RequestException, ValueError, KeyError):
-            continue
-
-    return "Che, hubo un corte momentáneo con el motor de IA. Probá mandar el mensaje de nuevo."
-
-
-HTML_PAGE = """
-<!DOCTYPE html>
-<html lang="es-AR">
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="es">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Nova</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nova Neon V15</title>
   <style>
-    :root {
-      --bg-dark: #070510;
-      --panel-bg: rgba(18, 12, 34, 0.95);
-      --neon-purple: #9d4edd;
-      --neon-cyan: #00f5d4;
-      --text-main: #f4f1ff;
-      --text-muted: #b8b0d8;
-      --bubble-bot: #161029;
-      --bubble-user: #6d28d9;
-      --border-soft: rgba(157, 78, 221, 0.35);
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    html {
-      height: 100%;
-      background: var(--bg-dark);
-    }
-
+    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+    * { box-sizing: border-box; }
     body {
-      min-height: 100dvh;
-      height: 100dvh;
-      width: 100%;
-      overflow: hidden;
-      background: radial-gradient(circle at top, #170b33 0%, var(--bg-dark) 70%);
-      color: var(--text-main);
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    .app-shell {
-      width: 100%;
-      max-width: 720px;
-      height: 100dvh;
-      max-height: 100dvh;
-      margin: 0 auto;
+      background: #050510;
+      color: #e8e8ff;
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 0;
       display: flex;
       flex-direction: column;
+      height: 100vh;
       overflow: hidden;
-      padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
-      gap: 8px;
     }
-
-    .topbar {
-      flex: 0 0 auto;
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(circle at 20% 30%, rgba(109, 40, 217, 0.16), transparent 42%),
+        radial-gradient(circle at 80% 70%, rgba(0, 255, 255, 0.12), transparent 42%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .header {
+      padding: 14px 16px;
+      background: rgba(13, 13, 26, 0.95);
+      border-bottom: 2px solid #8b5cf6;
       display: flex;
-      align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding: 9px 12px;
-      border-radius: 14px;
-      background: var(--panel-bg);
-      border: 1px solid var(--border-soft);
-      min-width: 0;
-    }
-
-    .brand {
-      display: flex;
       align-items: center;
-      gap: 8px;
-      min-width: 0;
+      box-shadow: 0 0 20px rgba(139, 92, 246, 0.6);
+      z-index: 1;
     }
-
-    .brand-title {
-      font-size: 0.98rem;
-      font-weight: 700;
-      letter-spacing: 0.4px;
-      color: var(--neon-cyan);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    .header b {
+      font-family: 'Orbitron', sans-serif;
+      letter-spacing: 3px;
+      color: #fff;
+      text-shadow: 0 0 10px #8b5cf6, 0 0 20px #00ffff;
     }
-
-    .btn-reset {
-      flex: 0 0 auto;
-      background: rgba(157, 78, 221, 0.16);
-      color: var(--text-main);
-      border: 1px solid rgba(157, 78, 221, 0.5);
-      border-radius: 10px;
-      padding: 6px 10px;
-      font-size: 0.78rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .chat-area {
-      flex: 1 1 auto;
-      min-height: 0;
-      width: 100%;
+    #chat {
+      flex: 1;
       overflow-y: auto;
-      overflow-x: hidden;
-      -webkit-overflow-scrolling: touch;
-      touch-action: pan-y;
-      overscroll-behavior-y: contain;
+      padding: 14px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 6px 4px 12px;
+      gap: 12px;
+      z-index: 1;
     }
-
-    .msg-row {
-      display: flex;
-      width: 100%;
-      min-width: 0;
-      flex-shrink: 0;
-    }
-
-    .msg-row.bot {
-      justify-content: flex-start;
-    }
-
-    .msg-row.user {
-      justify-content: flex-end;
-    }
-
-    .bubble {
-      max-width: 90%;
-      min-width: 0;
-      padding: 10px 13px;
-      border-radius: 15px;
-      font-size: 0.92rem;
-      line-height: 1.45;
-      word-break: break-word;
-      overflow-wrap: anywhere;
-      white-space: pre-wrap;
-    }
-
-    .msg-row.bot .bubble {
-      background: var(--bubble-bot);
-      border: 1px solid rgba(157, 78, 221, 0.4);
-      border-bottom-left-radius: 4px;
-    }
-
-    .msg-row.user .bubble {
-      background: var(--bubble-user);
-      color: #ffffff;
-      border-bottom-right-radius: 4px;
-    }
-
-    .video-card {
-      margin-top: 8px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: rgba(0, 245, 212, 0.08);
-      border: 1px solid rgba(0, 245, 212, 0.35);
-      font-size: 0.82rem;
-    }
-
-    .video-card a {
-      color: var(--neon-cyan);
-      text-decoration: none;
-      font-weight: 600;
-      display: inline-block;
-      margin-top: 4px;
-    }
-
-    .composer-wrap {
-      flex: 0 0 auto;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      width: 100%;
-      min-width: 0;
-      background: var(--panel-bg);
-      border: 1px solid rgba(0, 245, 212, 0.45);
+    .msg {
+      max-width: 92%;
+      padding: 12px 15px;
       border-radius: 16px;
-      padding: 6px 8px;
+      font-size: 15px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
-
-    .prompt-input {
-      flex: 1 1 auto;
-      min-width: 0;
-      width: 100%;
-      background: transparent;
-      border: none;
+    .user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #6d28d9, #8b5cf6);
+      color: #fff;
+      box-shadow: 0 0 15px rgba(109, 40, 217, 0.7);
+      border: 1px solid #a78bfa;
+    }
+    .nova {
+      align-self: flex-start;
+      background: rgba(23, 23, 42, 0.92);
+      border: 1px solid #8b5cf6;
+      box-shadow: 0 0 10px rgba(139, 92, 246, 0.45);
+    }
+    .inputBar {
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      background: rgba(13, 13, 26, 0.95);
+      border-top: 2px solid #00ffff;
+      box-shadow: 0 -5px 20px rgba(0, 255, 255, 0.25);
+      z-index: 1;
+    }
+    input {
+      flex: 1;
+      padding: 13px 14px;
+      border-radius: 12px;
+      border: 2px solid #8b5cf6;
+      background: #1c1c30;
+      color: #fff;
       outline: none;
-      color: var(--text-main);
-      font-size: 16px;
-      padding: 6px 4px;
+      font-size: 15px;
     }
-
-    .prompt-input::placeholder {
-      color: var(--text-muted);
-      font-size: 0.84rem;
+    input:focus {
+      border-color: #00ffff;
     }
-
-    .icon-btn {
-      flex: 0 0 auto;
-      height: 36px;
-      padding: 0 10px;
-      border-radius: 11px;
-      border: 1px solid rgba(157, 78, 221, 0.55);
-      background: rgba(157, 78, 221, 0.2);
-      color: var(--text-main);
-      font-size: 0.78rem;
-      font-weight: 700;
+    button {
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 2px solid #8b5cf6;
+      background: linear-gradient(135deg, #6d28d9, #4c1d95);
+      color: #fff;
+      font-weight: bold;
       cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
     }
-
-    .send-btn {
-      background: linear-gradient(135deg, #7b2cbf, #00bbf9);
+    #mic {
+      background: #1e293b;
+      border-color: #00ffff;
+    }
+    .yt {
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      margin-top: 8px;
+      border: 2px solid #00ffff;
+    }
+    .yt iframe {
+      width: 100%;
+      height: 240px;
       border: none;
-      color: #070510;
-      min-width: 38px;
+    }
+    .yt .ctrl {
+      display: flex;
+      gap: 6px;
+      padding: 8px;
+      background: #111;
+    }
+    .cine {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      z-index: 9999;
+      background: #000 !important;
+      display: flex;
+      flex-direction: column;
+    }
+    .cine iframe {
+      height: 100% !important;
+      flex: 1;
+    }
+    .thinking {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #00ffff;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      background: #00ffff;
+      border-radius: 50%;
+      animation: bounce 1.4s infinite;
+    }
+    @keyframes bounce {
+      0%, 80%, 100% { transform: scale(0); }
+      40% { transform: scale(1); }
+    }
+    .safe {
+      font-size: 11px;
+      color: #00ff88;
+      background: rgba(0, 255, 136, 0.1);
+      padding: 3px 8px;
+      border-radius: 20px;
+      border: 1px solid #00ff88;
+      display: inline-block;
+      margin-bottom: 4px;
+    }
+    .codebox {
+      background: #08081a;
+      border: 2px solid #00ffff;
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 12px;
+      margin-top: 10px;
+      white-space: pre-wrap;
+      color: #a5f3fc;
+      font-family: monospace;
+      box-shadow: 0 0 20px rgba(0, 255, 255, 0.25);
+      max-height: 420px;
+      overflow-y: auto;
+    }
+    .progTitle {
+      color: #ff00ff;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+    .creatorBadge {
+      font-size: 10px;
+      color: #000;
+      background: linear-gradient(90deg, #ff0, #f0f);
+      padding: 3px 8px;
+      border-radius: 10px;
+      font-weight: 900;
     }
   </style>
 </head>
 <body>
-  <div class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <span>⚡</span>
-        <span class="brand-title">NOVA</span>
-      </div>
-      <button type="button" class="btn-reset" id="btnReset">Limpiar</button>
-    </header>
-
-    <main class="chat-area" id="chatArea">
-      <div class="msg-row bot">
-        <div class="bubble">Hola soy Nova</div>
-      </div>
-    </main>
-
-    <form class="composer-wrap" id="chatForm">
-      <input
-        type="text"
-        class="prompt-input"
-        id="promptInput"
-        placeholder="Escribí un mensaje..."
-        autocomplete="off"
-      />
-      <button type="button" class="icon-btn" id="btnMic" title="Voz">MIC</button>
-      <button type="submit" class="icon-btn send-btn" id="btnSend" title="Enviar">&gt;</button>
-    </form>
+  <div class="header">
+    <b>NOVA NEON V15</b>
+    <button onclick="borrar()" style="font-size:11px;padding:6px 10px;">Borrar</button>
+  </div>
+  <div id="chat"></div>
+  <div class="inputBar">
+    <input id="inp" placeholder="Escribí un mensaje o pedí un video..." autocomplete="off">
+    <button id="mic" title="Hablar">MIC</button>
+    <button id="send">></button>
   </div>
 
   <script>
-    const chatArea = document.getElementById("chatArea");
-    const chatForm = document.getElementById("chatForm");
-    const promptInput = document.getElementById("promptInput");
-    const btnReset = document.getElementById("btnReset");
-    const btnMic = document.getElementById("btnMic");
+    let hist = JSON.parse(localStorage.getItem('nova_hist') || '[]');
+    let mem = JSON.parse(localStorage.getItem('nova_mem') || '{}');
+    const chat = document.getElementById('chat');
 
-    let historial = [];
-
-    function bajarAlFinal() {
-      requestAnimationFrame(() => {
-        chatArea.scrollTop = chatArea.scrollHeight;
-      });
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     }
 
-    function agregarMensaje(texto, quien = "bot", video = null) {
-      const row = document.createElement("div");
-      row.className = `msg-row ${quien}`;
+    function renderMsg(t, q, html = false, save = true) {
+      const d = document.createElement('div');
+      d.className = 'msg ' + q;
+      if (html) d.innerHTML = t;
+      else d.textContent = t;
+      chat.appendChild(d);
+      chat.scrollTop = chat.scrollHeight;
+      if (save) {
+        hist.push({ t, q, html });
+        localStorage.setItem('nova_hist', JSON.stringify(hist));
+      }
+      return d;
+    }
 
-      const bubble = document.createElement("div");
-      bubble.className = "bubble";
-      bubble.textContent = texto;
+    function init() {
+      if (hist.length === 0) {
+        renderMsg('⚡ Hola, soy Nova Neon V15. ¿En qué te ayudo hoy?', 'nova', false, true);
+      } else {
+        hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
+      }
+    }
 
-      if (video && video.url) {
-        const card = document.createElement("div");
-        card.className = "video-card";
-        card.innerHTML = `
-          <div>🎬 <strong>${video.titulo}</strong> (${video.etiqueta})</div>
-          <a href="${video.url}" target="_blank" rel="noopener noreferrer">Abrir video largo →</a>
-        `;
-        bubble.appendChild(card);
+    function playSafe(id, title, source) {
+      const bid = 'yt-' + id + '-' + Date.now();
+      const safeTitle = escapeHtml(title || 'Video');
+      const safeSource = escapeHtml(source || 'YouTube');
+      const html = `
+        <div><span class="safe">✓ ${safeSource}</span><br>${safeTitle}</div>
+        <div class="yt" id="${bid}">
+          <iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1"
+            sandbox="allow-scripts allow-same-origin allow-presentation allow-fullscreen"
+            allowfullscreen></iframe>
+          <div class="ctrl">
+            <button onclick="document.getElementById('${bid}').classList.toggle('cine')">Cine</button>
+            <button onclick="document.getElementById('${bid}').querySelector('iframe').requestFullscreen()">Full</button>
+            <button onclick="document.getElementById('${bid}').remove()">X</button>
+          </div>
+        </div>`;
+      renderMsg(html, 'nova', true, true);
+    }
+
+    function showThinking() {
+      return renderMsg(
+        '<div class="thinking"><span>⚡ Nova pensando</span><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>',
+        'nova', true, false
+      );
+    }
+
+    async function enviar() {
+      const inp = document.getElementById('inp');
+      const txt = inp.value.trim();
+      if (!txt) return;
+
+      if (txt.toLowerCase().startsWith('me llamo ')) {
+        const n = txt.slice(9).trim();
+        mem.nombre = n;
+        localStorage.setItem('nova_mem', JSON.stringify(mem));
+        renderMsg(txt, 'user');
+        renderMsg(`¡Perfecto, ${n}! Ya lo guardé en mi memoria.`, 'nova');
+        inp.value = '';
+        return;
       }
 
-      row.appendChild(bubble);
-      chatArea.appendChild(row);
-      bajarAlFinal();
-    }
-
-    btnReset.addEventListener("click", () => {
-      historial = [];
-      chatArea.innerHTML = "";
-      agregarMensaje("Hola soy Nova", "bot");
-    });
-
-    chatForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const texto = promptInput.value.trim();
-      if (!texto) return;
-
-      agregarMensaje(texto, "user");
-      historial.push({ role: "user", content: texto });
-      promptInput.value = "";
-
-      const loadingRow = document.createElement("div");
-      loadingRow.className = "msg-row bot";
-      loadingRow.innerHTML = `<div class="bubble">Pensando...</div>`;
-      chatArea.appendChild(loadingRow);
-      bajarAlFinal();
+      renderMsg(txt, 'user');
+      inp.value = '';
+      const load = showThinking();
 
       try {
-        const res = await fetch("/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: texto,
-            memoria: historial.slice(-8)
-          })
+        const r = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: txt, memoria: mem })
         });
-        const data = await res.json();
-        loadingRow.remove();
+        const data = await r.json();
+        load.remove();
 
-        if (data.ok) {
-          agregarMensaje(data.respuesta, "bot", data.video || null);
-          historial.push({ role: "assistant", content: data.respuesta });
+        if (data.ytId) {
+          playSafe(data.ytId, data.reply, data.source);
+        } else if (data.progHtml) {
+          renderMsg(escapeHtml(data.reply || '') + data.progHtml, 'nova', true);
         } else {
-          agregarMensaje(data.error || "Hubo un problema al procesar el mensaje.", "bot");
+          renderMsg(data.reply || 'Sin respuesta.', 'nova');
         }
-      } catch (err) {
-        loadingRow.remove();
-        agregarMensaje("Error de conexión con el servidor.", "bot");
+      } catch (e) {
+        load.remove();
+        renderMsg('Error de red al conectar con Nova.', 'nova');
+      }
+    }
+
+    document.getElementById('send').addEventListener('click', enviar);
+    document.getElementById('inp').addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        enviar();
       }
     });
 
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRecognition) {
-      const recog = new SpeechRecognition();
-      recog.lang = "es-AR";
-      btnMic.addEventListener("click", () => {
-        recog.start();
-      });
-      recog.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        promptInput.value = transcript;
-        promptInput.focus();
+    document.getElementById('mic').addEventListener('click', () => {
+      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Rec) {
+        alert('Usá Google Chrome para dictado por voz.');
+        return;
+      }
+      const rec = new Rec();
+      rec.lang = 'es-AR';
+      rec.start();
+      rec.onresult = ev => {
+        document.getElementById('inp').value = ev.results[0][0].transcript;
+        enviar();
       };
-    } else {
-      btnMic.addEventListener("click", () => {
-        agregarMensaje("Tu navegador no soporta dictado por voz en este momento.", "bot");
-      });
+    });
+
+    function borrar() {
+      if (confirm('¿Borrar historial y memoria local?')) {
+        localStorage.removeItem('nova_hist');
+        localStorage.removeItem('nova_mem');
+        hist = [];
+        mem = {};
+        chat.innerHTML = '';
+        renderMsg('⚡ Nova reiniciada.', 'nova');
+      }
     }
+
+    init();
   </script>
 </body>
 </html>
 """
 
+PIPED_SERVERS = [
+    "https://pipedapi.kavin.rocks/search?q={}&filter=videos",
+    "https://pipedapi.adminforge.de/search?q={}&filter=videos",
+    "https://api.piped.private.coffee/search?q={}&filter=videos",
+]
+
+
+def extract_video_id(raw_url: str) -> str:
+    if not raw_url:
+        return ""
+    if "v=" in raw_url:
+        return raw_url.split("v=")[-1].split("&")[0]
+    return raw_url.rstrip("/").split("/")[-1]
+
+
+def buscar_youtube_largo(query: str, solo_largas: bool = False):
+    for template in PIPED_SERVERS:
+        try:
+            url = template.format(urllib.parse.quote(query))
+            resp = requests.get(url, timeout=8)
+            if resp.status_code != 200:
+                continue
+            items = resp.json().get("items", [])[:25]
+            candidates = []
+            for item in items:
+                if item.get("type") != "stream":
+                    continue
+                dur = int(item.get("duration") or 0)
+                if solo_largas and dur < 3000:
+                    continue
+                vid = extract_video_id(item.get("url", ""))
+                if vid:
+                    candidates.append((vid, item.get("title", "Video"), dur))
+            if candidates:
+                candidates.sort(key=lambda x: x[2], reverse=True)
+                best_id, best_title, best_dur = candidates[0]
+                mins = best_dur // 60
+                return best_id, best_title, f"NEON {mins} min"
+        except requests.RequestException:
+            continue
+    return None, None, None
+
+
+def ia_mejorada(prompt: str, memoria: dict):
+    system_prompt = (
+        "Sos Nova Neon, un asistente creado por Yamil. "
+        f"Memoria del usuario: {memoria}. "
+        "Pensá paso a paso qué necesita el usuario, respondé claro, directo y en español argentino."
+    )
+    try:
+        resp = requests.post(
+            "https://text.pollinations.ai/openai",
+            json={
+                "model": "openai",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt},
+                ],
+            },
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            choices = data.get("choices") or []
+            if choices:
+                return choices[0]["message"]["content"]
+    except requests.RequestException:
+        pass
+    return None
+
 
 @app.route("/")
 def index():
-    return render_template_string(HTML_PAGE)
+    return HTML_PAGE
 
 
 @app.route("/chat", methods=["POST"])
-def chat():
-    data = request.get_json(silent=True) or {}
-    prompt = (data.get("prompt") or data.get("message") or "").strip()
-    memoria = data.get("memoria", "")
+def chat_api():
+    body = request.get_json(silent=True) or {}
+    msg = (body.get("message") or "").strip()
+    mem = body.get("memoria") if isinstance(body.get("memoria"), dict) else {}
+    lower = msg.lower()
 
-    if not prompt:
-        return jsonify({"ok": False, "error": "Escribí un mensaje primero."}), 400
+    if not msg:
+        return jsonify({"reply": "Escribí algo para que pueda ayudarte."})
 
-    q_lower = prompt.lower()
+    es_creador = any(
+        phrase in lower
+        for phrase in ["soy tu programador", "soy tu creador", "modo programador"]
+    ) or (mem.get("nombre", "").strip().lower() == "yamil" and "codigo" in lower)
 
-    pide_mejora_razonamiento = (
-        ("mejorar" in q_lower or "mejora" in q_lower or "programacion" in q_lower or "programación" in q_lower)
-        and ("razonamiento" in q_lower or "razonar" in q_lower or "pensar" in q_lower or "cerebro" in q_lower)
-    )
-
-    if pide_mejora_razonamiento:
-        return jsonify(
-            {
-                "ok": True,
-                "respuesta": respuesta_razonamiento_cerebral(),
-                "video": None,
-            }
-        )
-
-    pide_larga = any(
-        frase in q_lower
-        for frase in [
-            "pelicula completa",
-            "película completa",
-            "peli completa",
-            "pelicula larga",
-            "película larga",
-            "peli larga",
-            "mas de 50 min",
-            "más de 50 min",
+    pide_codigo = any(
+        k in lower
+        for k in [
+            "escribir todo tu codigo",
+            "dame todo tu codigo",
+            "codigo mejorado",
+            "dame tu codigo",
+            "cambiar lo que esta mal",
         ]
     )
 
-    video_info = None
-    if pide_larga:
-        termino = prompt
-        for palabra in [
-            "pelicula completa",
-            "película completa",
-            "peli completa",
-            "pelicula larga",
-            "película larga",
-            "peli larga",
-            "larga",
-            "completa",
-        ]:
-            termino = termino.replace(palabra, "").replace(palabra.capitalize(), "")
-        termino = " ".join(termino.split()).strip() or prompt
+    if es_creador and pide_codigo:
+        prog_html = """
+        <div class="codebox">
+          <div class="progTitle">🔓 ACCESO DE CREADOR CONFIRMADO</div>
+          <span class="creatorBadge">CREADOR: YAMIL</span> — Modo programador activo.<br><br>
+          <b>Mejoras aplicadas en V15:</b><br>
+          • Fix del historial en localStorage al recargar la página.<br>
+          • Integración real del endpoint /chat con IA y búsqueda de videos largos.<br>
+          • Extracción segura de IDs de YouTube y manejo de timeouts.
+        </div>
+        """
+        return jsonify({
+            "reply": "Acceso concedido. Acá tenés el resumen de mejoras aplicadas:",
+            "progHtml": prog_html,
+        })
 
-        vid, titulo, etiqueta = buscar__largo(termino, solo_largas=True, min_segundos=3000)
+    pide_video = any(w in lower for w in ["video", "peli", "pelicula", "película", "poner ", "reproducir", "youtube"])
+    if pide_video:
+        solo_largas = any(w in lower for w in ["2 horas", "dos horas", "larga", "largas", "pelicula", "película"])
+        vid, title, source = buscar_youtube_largo(msg, solo_largas=solo_largas)
         if vid:
-            video_info = {
-                "id": vid,
-                "titulo": titulo,
-                "etiqueta": etiqueta,
-                "url": f"https://www.youtube.com/watch?v={vid}",
-            }
+            return jsonify({"ytId": vid, "reply": title, "source": source})
+        return jsonify({"reply": "No encontré un video disponible ahora mismo. Probá con otro término."})
 
-    respuesta_ia = ia_mejorada(prompt, memoria=memoria)
+    ai_reply = ia_mejorada(msg, mem)
+    if ai_reply:
+        return jsonify({"reply": ai_reply})
 
-    return jsonify(
-        {
-            "ok": True,
-            "respuesta": respuesta_ia,
-            "video": video_info,
-        }
-    )
+    return jsonify({"reply": "Tuve un problema para responder en este momento. Intentá de nuevo en unos segundos."})
 
 
 if __name__ == "__main__":
