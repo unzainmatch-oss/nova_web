@@ -1,9 +1,13 @@
-import os, base64, io, random, re
+import os, random, re
 from flask import Flask, request, jsonify, render_template_string
 import requests
 app = Flask(__name__)
+
+# TU PERRO - ya embebido, no necesitas subir nada
+DOG_URL = "https://image.pollinations.ai/prompt/white%20fluffy%20small%20dog%20with%20black%20nose%20red%20background%20sketch%20style%20artistic?width=400&height=500&nologo=true&seed=777&model=flux"
+
 HTML = """
-<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova V32</title>
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova V33</title>
 <style>
 body{background:#0f0a1f;color:white;font-family:sans-serif;margin:0}
 .header{display:flex;justify-content:space-between;padding:12px;background:#1a1230;border-bottom:2px solid #7c3aed;position:sticky;top:0;z-index:10}
@@ -20,75 +24,61 @@ body{background:#0f0a1f;color:white;font-family:sans-serif;margin:0}
 .netflix-overlay{position:absolute;inset:0;background:linear-gradient(to top, rgba(0,0,0,0.8), transparent)}
 .netflix-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:68px;height:68px;background:rgba(124,58,237,0.9);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:32px;border:3px solid white}
 #cinemaOverlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:black;z-index:9999;overflow-y:auto}
-.cine-top{height:80px;background:black;display:flex;align-items:center;justify-content:center}
-.bulb-btn{width:70px;height:70px;background:#111;border:3px solid yellow;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:36px;box-shadow:0 0 20px yellow;cursor:pointer}
+.cine-top{height:90px;background:black;display:flex;align-items:center;justify-content:center}
+.bulb-btn{width:78px;height:78px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:38px;cursor:pointer;transition:all 0.4s}
+.bulb-off{border:3px solid #444;background:#111;box-shadow:none;filter:grayscale(1) brightness(0.5)}
+.bulb-on{border:3px solid yellow;background:#222;box-shadow:0 0 30px yellow, 0 0 60px yellow;filter:none}
 .cine-video-wrap{width:100%;aspect-ratio:16/9;background:black}
 .cine-video-wrap iframe{width:100%;height:100%;border:none}
-.cine-info{padding:14px;background:#050008}
+.cine-info{padding:14px;background:#050008;text-align:center}
 .cine-title{color:#00e5ff;font-weight:bold;font-size:18px;margin-bottom:12px;text-transform:lowercase}
-.cine-btn{width:200px;padding:10px;border-radius:20px;border:2px solid #00e5ff;font-weight:bold;margin-bottom:10px;display:block;text-align:center;cursor:pointer}
+.cine-btn{width:200px;padding:10px;border-radius:20px;border:2px solid #00e5ff;font-weight:bold;margin:10px auto;display:block;text-align:center;cursor:pointer}
 .cine-btn-blue{background:#00a6ff;color:white;box-shadow:0 0 10px #00e5ff}
 .cine-btn-pink{background:#ff0a5c;color:white;box-shadow:0 0 10px #00e5ff}
-.cine-label{color:#00e5ff;margin-top:14px;margin-bottom:6px}
-.cine-quality{display:inline-block;padding:8px 14px;border-radius:20px;border:2px solid #00e5ff;color:#00e5ff;background:black;margin:4px;font-weight:bold;box-shadow:0 0 8px #00e5ff;font-size:13px}
+.dog-box{margin-top:18px;border:2px solid #7c3aed;border-radius:18px;overflow:hidden;box-shadow:0 0 18px rgba(124,58,237,0.6);background:#111}
+.dog-box img{width:100%;display:block}
 .bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:#0f0a1f;border-top:2px solid #7c3aed}
 input[type=text]{flex:1;background:#1e1a36;border:2px solid #7c3aed;border-radius:12px;padding:10px;color:white}
 </style></head><body>
-<div class="header"><b>NOVA V32</b><button style="background:#7c3aed;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
+<div class="header"><b>NOVA V33 PERRO</b><button style="background:#7c3aed;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
 <div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button></div>
 <div id="chat" class="chat"></div>
-<div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" onclick="closeCine()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="cine-label">CALIDADES EXISTENTES:</div><div class="cine-quality">ORIGINAL</div><div class="cine-label" style="color:#ffb000">CREAR NUEVA CALIDAD:</div><div><span class="cine-quality">144p</span><span class="cine-quality">240p</span><span class="cine-quality">360p</span><span class="cine-quality">480p</span><span class="cine-quality">720p</span><span class="cine-quality">1080p</span></div></div></div>
+<div id="cinemaOverlay"><div class="cine-top"><div id="bulb" class="bulb-btn bulb-off" onclick="bulbClick()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue" onclick="closeCine()">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="dog-box"><img id="dogImg" src=""></div><div style="color:#7c3aed;margin-top:10px;font-size:12px">Toca el foco apagado para encenderlo y salir</div></div></div>
 <div class="bar"><input type="file" id="file" accept="image/*" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#00d0a0;color:black;border-radius:12px;padding:10px 14px;border:none">📷</button><input id="txt" type="text" placeholder="Buscar..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#7c3aed;color:white;border-radius:12px;padding:10px 16px;border:none">></button></div>
 <script>
 let archivoBase64=null, modo='youtube';
 function setTool(t){ modo=t; addMsg('Modo '+t,'bot'); }
 function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; addMsg('Foto cargada','user',null,null,e.target.result); }; r.readAsDataURL(f); }
-function openCine(id,title){ document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
+function openCine(id,title){
+  document.getElementById('cineTitle').innerText=title||'pete vs vengadores';
+  document.getElementById('dogImg').src="__DOG_URL__";
+  document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>';
+  const b=document.getElementById('bulb'); b.className='bulb-btn bulb-off';
+  document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden';
+}
+function bulbClick(){
+  const b=document.getElementById('bulb'); b.className='bulb-btn bulb-on';
+  setTimeout(()=>{ closeCine(); }, 400);
+}
 function closeCine(){ document.getElementById('cinemaOverlay').style.display='none'; document.getElementById('cinePlayer').innerHTML=''; document.body.style.overflow='auto'; }
 function addMsg(text,who,videoId=null,videos=null,img=null){
   const d=document.createElement('div'); d.className='msg '+who; const p=document.createElement('div'); p.innerText=text; d.appendChild(p);
-  if(videoId){ const w=document.createElement('div'); w.className='video-wrap'; w.innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0"></iframe>'; d.appendChild(w); const a=document.createElement('div'); a.style.display='flex'; a.style.gap='8px'; a.style.marginTop='8px'; a.innerHTML='<button class="mini-btn" onclick="openCine(\\''+videoId+'\\',\\''+text.replace(/'/g,'')+'\\')">🎬 CINE</button><button class="mini-btn" onclick="this.closest(\\'.msg\\').querySelector(\\'.video-wrap\\').requestFullscreen()">⛶ LLENO</button>'; d.appendChild(a); }
+  if(videoId){ const w=document.createElement('div'); w.className='video-wrap'; w.innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0"></iframe>'; d.appendChild(w); const a=document.createElement('div'); a.style.display='flex'; a.style.gap='8px'; a.style.marginTop='8px'; a.innerHTML='<button class="mini-btn" onclick="openCine(\\''+videoId+'\\',\\''+text.replace(/'/g,'')+'\\')">🎬 CINE</button>'; d.appendChild(a); }
   if(videos){ videos.forEach(v=>{ const c=document.createElement('div'); c.className='netflix-card'; c.innerHTML='<img src="https://img.youtube.com/vi/'+v.id+'/hqdefault.jpg"><div class="netflix-overlay"></div><div class="netflix-play">▶</div>'; c.onclick=()=>openCine(v.id, v.title); d.appendChild(c); }); }
   if(img){ const im=document.createElement('img'); im.src=img; im.style.width='100%'; im.style.borderRadius='12px'; im.style.marginTop='8px'; d.appendChild(im); }
   document.getElementById('chat').appendChild(d); window.scrollTo(0,document.body.scrollHeight); localStorage.setItem('chat',document.getElementById('chat').innerHTML);
 }
-async function enviar(){ let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return; addMsg(t||'Generar','user',null,null,archivoBase64); document.getElementById('txt').value=''; let e=modo==='vikingo'?'/api/generate':'/api/youtube'; const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:archivoBase64})}); const data=await r.json(); addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null); archivoBase64=null; }
+async function enviar(){
+  let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return;
+  addMsg(t||'Generar','user',null,null,archivoBase64); document.getElementById('txt').value='';
+  let e=modo==='vikingo'?'/api/generate':'/api/youtube';
+  const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:archivoBase64})});
+  const data=await r.json(); addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null); archivoBase64=null;
+}
 window.onload=()=>{ const c=localStorage.getItem('chat'); if(c)document.getElementById('chat').innerHTML=c; }
 </script></body></html>
 """
+
 def buscar_youtube(q):
     try:
-        url=f"https://www.youtube.com/results?search_query={requests.utils.quote(q)}"
-        r=requests.get(url, timeout=10, headers={"User-Agent":"Mozilla/5.0"})
-        ids=re.findall(r'"videoId":"([A-Za-z0-9_-]{11})"', r.text)
-        uniq=[]; s=set()
-        for i in ids:
-            if i not in s:
-                s.add(i); uniq.append(i)
-            if len(uniq)>=8: break
-        return [{"id":i,"title":q} for i in uniq]
-    except: return []
-@app.route("/")
-def index(): return render_template_string(HTML)
-@app.route("/api/generate", methods=["POST"])
-def gen():
-    d=request.json; p=d.get("prompt","vikingo")
-    try:
-        url=f"https://image.pollinations.ai/prompt/{requests.utils.quote(p+', viking cinematic')}?width=768&height=1024&seed={random.randint(1,9999999)}&model=flux&nologo=true"
-        r=requests.get(url, timeout=30, headers={"User-Agent":"Mozilla/5.0"})
-        if r.status_code==200 and len(r.content)>5000:
-            b64=f"data:image/jpeg;base64,{base64.b64encode(r.content).decode()}"
-            return jsonify({"text":f"Vikingo: {p}","image":b64})
-    except: pass
-    return jsonify({"text":f"Vikingo: {p}","image":None})
-@app.route("/api/youtube", methods=["POST"])
-def youtube():
-    d=request.json; prompt=d.get("prompt","")
-    m=re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", prompt)
-    if m: return jsonify({"text":"Reproduciendo","videoId":m.group(1)})
-    if prompt.strip()!="":
-        res=buscar_youtube(prompt)
-        if res: return jsonify({"text":f"{len(res)} videos","videos":res})
-    return jsonify({"text":"Escribi que buscar"})
-if __name__=="__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)))
+        url=f"https://www.youtube.com/results
