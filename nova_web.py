@@ -73,20 +73,41 @@ def buscar__largo(q, solo_largas=False, min_segundos=3000):
     return None, None, None
 
 
+def respuesta_razonamiento_cerebral():
+    """
+    Respuesta estructurada cuando se pide mejorar la programación para pensar
+    y razonar de forma más profunda y similar a un cerebro humano.
+    """
+    return (
+        "Para que piense y razone más como un cerebro real, la mejora no es solo responder rápido, "
+        "sino procesar en capas antes de hablar:\n"
+        "1. Comprensión y contexto: separar qué se pide exactamente, qué se da por supuesto y qué falta.\n"
+        "2. Descomposición del problema: partir lo complejo en pasos chicos y ordenados.\n"
+        "3. Generación y contraste de hipótesis: pensar más de una explicación o solución y comparar pros/contras.\n"
+        "4. Autocrítica y verificación: revisar si hay contradicciones, saltos lógicos o errores antes de concluir.\n"
+        "5. Memoria y aprendizaje: guardar solo lo útil y conectar ideas nuevas con lo que ya sabés.\n\n"
+        "Si querés, lo aplicamos directo en código usando cadena de pensamiento interna, "
+        "verificación de pasos y memoria estructurada."
+    )
+
+
 def ia_mejorada(prompt, memoria=None):
     """
-    Envía el prompt a Pollinations con razonamiento estructurado para Nova Neon.
+    Envía el prompt a Pollinations con un razonamiento tipo 'cerebro real':
+    analiza intención, descompone el problema, evalúa alternativas y verifica coherencia.
     """
     memoria_texto = memoria if memoria else "Sin memoria previa."
 
     system_prompt = (
-        "Sos Nova Neon, creada por Yamil. "
+        "Sos Nova, creada por Yamil. "
         f"Memoria actual: {memoria_texto}. "
-        "Reglas de razonamiento y respuesta: "
-        "1) Analizá el pedido paso a paso antes de responder, pero mostrá la respuesta final clara y directa. "
-        "2) Si el usuario pide una película completa o larga, indicá que se priorizan resultados de más de 50 minutos (>3000s) y aclará cómo usar la búsqueda larga. "
-        "3) Si hablás con Yamil o te pide código, entregá código completo, funcional y bien explicado sin recortes. "
-        "4) Respondé breve, ágil y natural en español argentino (voseo)."
+        "Tu forma de pensar y razonar debe imitar un razonamiento humano profundo y ordenado: "
+        "1) Entendé la intención real y el contexto antes de responder. "
+        "2) Descomponé el problema paso a paso, evaluando causas, consecuencias y alternativas. "
+        "3) Chequeá internamente que tu conclusión sea lógica, coherente y no contradiga datos previos. "
+        "4) Si el usuario pide una película completa o larga, indicá que se priorizan resultados de más de 50 minutos (>3000s). "
+        "5) Si te piden código o mejoras, entregá respuestas claras, completas y útiles. "
+        "Respondé en español argentino (voseo), de forma natural y directa."
     )
 
     messages = [{"role": "system", "content": system_prompt}]
@@ -103,23 +124,24 @@ def ia_mejorada(prompt, memoria=None):
         "messages": messages,
     }
 
-    try:
-        r = requests.post(
-            "https://text.pollinations.ai/openai",
-            json=payload,
-            timeout=20,
-        )
-        if r.status_code == 200:
-            data = r.json()
-            choices = data.get("choices", [])
-            if choices and "message" in choices[0]:
-                contenido = choices[0]["message"].get("content", "")
-                if contenido:
-                    return contenido.strip()
-    except (requests.RequestException, ValueError, KeyError):
-        pass
+    for _ in range(2):
+        try:
+            r = requests.post(
+                "https://text.pollinations.ai/openai",
+                json=payload,
+                timeout=25,
+            )
+            if r.status_code == 200:
+                data = r.json()
+                choices = data.get("choices", [])
+                if choices and "message" in choices[0]:
+                    contenido = choices[0]["message"].get("content", "")
+                    if contenido:
+                        return contenido.strip()
+        except (requests.RequestException, ValueError, KeyError):
+            continue
 
-    return "Che, ahora mismo no pude conectar con el motor de IA. Probá de nuevo en unos segundos."
+    return "Che, hubo un corte momentáneo con el motor de IA. Probá mandar el mensaje de nuevo."
 
 
 HTML_PAGE = """
@@ -128,7 +150,7 @@ HTML_PAGE = """
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>Nova Neon</title>
+  <title>Nova</title>
   <style>
     :root {
       --bg-dark: #070510;
@@ -357,14 +379,14 @@ HTML_PAGE = """
     <header class="topbar">
       <div class="brand">
         <span>⚡</span>
-        <span class="brand-title">NOVA NEON</span>
+        <span class="brand-title">NOVA</span>
       </div>
       <button type="button" class="btn-reset" id="btnReset">Limpiar</button>
     </header>
 
     <main class="chat-area" id="chatArea">
       <div class="msg-row bot">
-        <div class="bubble">⚡ ¡Hola! Soy Nova Neon. Probá: "película completa larga" o "Como puedo mejorar tu razonamiento".</div>
+        <div class="bubble">Hola soy Nova</div>
       </div>
     </main>
 
@@ -373,7 +395,7 @@ HTML_PAGE = """
         type="text"
         class="prompt-input"
         id="promptInput"
-        placeholder="Ej: Como puedo mejorar tu razonamiento"
+        placeholder="Escribí un mensaje..."
         autocomplete="off"
       />
       <button type="button" class="icon-btn" id="btnMic" title="Voz">MIC</button>
@@ -416,7 +438,7 @@ HTML_PAGE = """
     btnReset.addEventListener("click", () => {
       historial = [];
       chatArea.innerHTML = "";
-      agregarMensaje('⚡ Chat reiniciado. Probá: "película completa larga" o "Como puedo mejorar tu razonamiento".', "bot");
+      agregarMensaje("Hola soy Nova", "bot");
     });
 
     chatForm.addEventListener("submit", async (e) => {
@@ -496,6 +518,22 @@ def chat():
         return jsonify({"ok": False, "error": "Escribí un mensaje primero."}), 400
 
     q_lower = prompt.lower()
+
+    # Si pide mejorar su programación para pensar / razonar mejor como cerebro real
+    pide_mejora_razonamiento = (
+        ("mejorar" in q_lower or "mejora" in q_lower or "programacion" in q_lower or "programación" in q_lower)
+        and ("razonamiento" in q_lower or "razonar" in q_lower or "pensar" in q_lower or "cerebro" in q_lower)
+    )
+
+    if pide_mejora_razonamiento:
+        return jsonify(
+            {
+                "ok": True,
+                "respuesta": respuesta_razonamiento_cerebral(),
+                "video": None,
+            }
+        )
+
     pide_larga = any(
         frase in q_lower
         for frase in [
