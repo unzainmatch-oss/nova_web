@@ -10,7 +10,6 @@ from flask import Flask, request, jsonify
 from PIL import Image, ImageFilter, ImageEnhance
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 
 MEMORIA_FILE = "nova_memoria.json"
 MEMORIA_LOCK = threading.Lock()
@@ -55,7 +54,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Nova Neon V20</title>
+  <title>Nova Neon V21</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
     * { box-sizing: border-box; }
@@ -131,15 +130,15 @@ HTML_PAGE = """<!DOCTYPE html>
       align-items: center;
       gap: 8px;
       padding: 8px 12px;
-      background: rgba(18, 18, 38, 0.96);
-      border-top: 1px solid #8b5cf6;
+      background: rgba(18, 18, 38, 0.98);
+      border-top: 1px solid #00ffff;
       flex-wrap: wrap;
       z-index: 2;
     }
     .attachBar.active { display: flex; }
     .attachBar img {
-      width: 44px;
-      height: 44px;
+      width: 46px;
+      height: 46px;
       object-fit: cover;
       border-radius: 8px;
       border: 1px solid #00ffff;
@@ -157,16 +156,16 @@ HTML_PAGE = """<!DOCTYPE html>
       display: flex;
       gap: 6px;
       padding: 10px 12px;
-      background: rgba(13, 13, 26, 0.95);
+      background: rgba(13, 13, 26, 0.98);
       border-top: 2px solid #00ffff;
       box-shadow: 0 -5px 20px rgba(0, 255, 255, 0.25);
       z-index: 2;
-      flex-wrap: wrap;
+      align-items: center;
     }
-    input {
+    input[type="text"], #inp {
       flex: 1;
-      min-width: 130px;
-      padding: 12px 14px;
+      min-width: 90px;
+      padding: 12px 12px;
       border-radius: 12px;
       border: 2px solid #8b5cf6;
       background: #1c1c30;
@@ -174,15 +173,16 @@ HTML_PAGE = """<!DOCTYPE html>
       outline: none;
       font-size: 15px;
     }
-    input:focus { border-color: #00ffff; }
+    #inp:focus { border-color: #00ffff; }
     button {
-      padding: 11px 14px;
+      padding: 11px 12px;
       border-radius: 12px;
       border: 2px solid #8b5cf6;
       background: linear-gradient(135deg, #6d28d9, #4c1d95);
       color: #fff;
       font-weight: bold;
       cursor: pointer;
+      flex-shrink: 0;
     }
     #mic { background: #1e293b; border-color: #00ffff; }
     #mic.listening {
@@ -190,7 +190,16 @@ HTML_PAGE = """<!DOCTYPE html>
       border-color: #ff6b6b;
       box-shadow: 0 0 14px #ef4444;
     }
-    #btnFoto { background: #1e1b4b; border-color: #00ffff; }
+    #btnFoto {
+      background: #0f766e;
+      border-color: #00ffff;
+      color: #fff;
+      font-size: 14px;
+    }
+    #btnFoto.has-foto {
+      background: #059669;
+      box-shadow: 0 0 12px #10b981;
+    }
     .yt {
       background: #000;
       border-radius: 12px;
@@ -233,26 +242,15 @@ HTML_PAGE = """<!DOCTYPE html>
       cursor: pointer;
       padding: 0;
       box-shadow: 0 4px 15px rgba(0, 0, 0, 0.8);
-      transition: opacity 0.35s ease, transform 0.25s ease, background 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
     }
-    .cine .cinema-bulb {
-      display: flex !important;
-      opacity: 1 !important;
-      pointer-events: auto !important;
-    }
-    .cine.is-playing .cinema-bulb {
-      display: none !important;
-      opacity: 0 !important;
-      pointer-events: none !important;
-      transform: scale(0.85);
-    }
+    .cine .cinema-bulb { display: flex !important; }
+    .cine.is-playing .cinema-bulb { display: none !important; }
     .cinema-bulb svg { width: 26px; height: 26px; fill: currentColor; }
     .cinema-bulb.bulb-on {
       background: radial-gradient(circle, #fef08a 0%, #f59e0b 85%);
       border-color: #fef9c3;
       color: #78350f;
-      box-shadow: 0 0 28px #facc15, 0 0 60px rgba(250, 204, 21, 0.85);
-      transform: scale(1.12);
+      box-shadow: 0 0 28px #facc15;
     }
     .thinking { display: flex; align-items: center; gap: 8px; color: #00ffff; }
     .dot { width: 7px; height: 7px; background: #00ffff; border-radius: 50%; animation: bounce 1.4s infinite; }
@@ -274,11 +272,7 @@ HTML_PAGE = """<!DOCTYPE html>
       padding: 10px;
       margin-top: 8px;
     }
-    .webcard a {
-      color: #00ffff;
-      display: inline-block;
-      margin-top: 4px;
-    }
+    .webcard a { color: #00ffff; display: inline-block; margin-top: 4px; }
     .gen-img {
       width: 100%;
       max-height: 360px;
@@ -300,7 +294,7 @@ HTML_PAGE = """<!DOCTYPE html>
 </head>
 <body>
   <div class="header">
-    <b>NOVA NEON</b>
+    <b>NOVA NEON V21</b>
     <button onclick="borrar()" style="font-size:11px;padding:6px 10px;">Borrar</button>
   </div>
   <div id="chat"></div>
@@ -321,10 +315,10 @@ HTML_PAGE = """<!DOCTYPE html>
 
   <div class="inputBar">
     <input type="file" id="fileInput" accept="image/*" style="display:none">
-    <button id="btnFoto" title="Subir foto">📷</button>
-    <input id="inp" placeholder="Charlá, pedí un video, creá o editá una foto..." autocomplete="off">
-    <button id="mic" title="Hablar">MIC</button>
-    <button id="send">></button>
+    <button type="button" id="btnFoto" title="Elegir foto">📷 Foto</button>
+    <input type="text" id="inp" placeholder="Escribí o subí una foto..." autocomplete="off">
+    <button type="button" id="mic" title="Hablar">MIC</button>
+    <button type="button" id="send">></button>
   </div>
 
   <script src="https://www.youtube.com/iframe_api"></script>
@@ -357,7 +351,7 @@ HTML_PAGE = """<!DOCTYPE html>
       chat.scrollTop = chat.scrollHeight;
       if (save) {
         hist.push({ t, q, html });
-        try { localStorage.setItem('nova_hist', JSON.stringify(hist.slice(-30))); } catch (e) {}
+        try { localStorage.setItem('nova_hist', JSON.stringify(hist.slice(-25))); } catch (e) {}
       }
       if (html) {
         d.querySelectorAll('.yt[data-vid]').forEach(box => initPlayerForBox(box));
@@ -401,11 +395,6 @@ HTML_PAGE = """<!DOCTYPE html>
       if (bulb) bulb.classList.remove('bulb-on');
       box.classList.remove('is-playing');
       box.classList.add('cine');
-      const player = ytPlayers[bid];
-      if (player && typeof player.getPlayerState === 'function') {
-        if (player.getPlayerState() === YT.PlayerState.PLAYING) box.classList.add('is-playing');
-        else box.classList.remove('is-playing');
-      }
     }
 
     function prenderFocoYSalirCine(bid) {
@@ -422,7 +411,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     function init() {
       if (hist.length === 0) {
-        renderMsg('⚡ Hola, soy Nova Neon. Pedime videos, creá imágenes o subí una foto para editar.', 'nova', false, true);
+        renderMsg('⚡ Nova Neon V21 lista. Tocá "📷 Foto" para adjuntar y editar una imagen.', 'nova', false, true);
       } else {
         hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
       }
@@ -457,9 +446,12 @@ HTML_PAGE = """<!DOCTYPE html>
     const attachName = document.getElementById('attachName');
     const estiloSelect = document.getElementById('estiloSelect');
 
-    btnFoto.addEventListener('click', () => fileInput.click());
+    btnFoto.addEventListener('click', () => {
+      fileInput.value = '';
+      fileInput.click();
+    });
 
-    function comprimirImagenFile(file, maxSide = 768, quality = 0.8) {
+    function comprimirImagenFile(file, maxSide = 768, quality = 0.82) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onerror = reject;
@@ -492,17 +484,18 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     fileInput.addEventListener('change', async () => {
-      const file = fileInput.files[0];
+      const file = fileInput.files && fileInput.files[0];
       if (!file) return;
-      attachName.textContent = 'Optimizando foto...';
+      attachName.textContent = 'Cargando foto...';
       attachBar.classList.add('active');
       try {
-        fotoAdjuntaDataUrl = await comprimirImagenFile(file, 768, 0.8);
+        fotoAdjuntaDataUrl = await comprimirImagenFile(file, 768, 0.82);
         attachThumb.src = fotoAdjuntaDataUrl;
-        attachName.textContent = file.name;
+        attachName.textContent = file.name || 'Foto seleccionada';
+        btnFoto.classList.add('has-foto');
       } catch (e) {
         limpiarAdjunto();
-        renderMsg('No pude leer esa imagen. Probá con otra foto.', 'nova');
+        renderMsg('No se pudo cargar la foto. Probá con otra imagen.', 'nova');
       }
     });
 
@@ -511,6 +504,7 @@ HTML_PAGE = """<!DOCTYPE html>
       fileInput.value = '';
       estiloSelect.value = '';
       attachBar.classList.remove('active');
+      btnFoto.classList.remove('has-foto');
     }
 
     async function enviar() {
@@ -524,7 +518,7 @@ HTML_PAGE = """<!DOCTYPE html>
       const etiquetaEstilo = estiloActual ? ` [Estilo: ${estiloSelect.options[estiloSelect.selectedIndex].text}]` : '';
       if (imgActual) {
         const userHtml = `${txt ? escapeHtml(txt) : 'Editar foto'}${escapeHtml(etiquetaEstilo)}<br><img class="prev-img" src="${imgActual}" alt="Foto enviada">`;
-        renderMsg(userHtml, 'user', true, true);
+        renderMsg(userHtml, 'user', true, false);
       } else {
         renderMsg(`${txt}${escapeHtml(etiquetaEstilo)}`, 'user');
       }
@@ -745,7 +739,7 @@ def editar_foto_pillow(image_data_url: str, estilo_key: str = "neon") -> str:
     if estilo_key == "lapiz":
         gris = img.convert("L").filter(ImageFilter.CONTOUR)
         out_io = io.BytesIO()
-        gris.convert("RGB").save(out_io, format="JPEG", quality=88)
+        gris.convert("RGB").save(out_io, format="JPEG", quality=85)
         return "data:image/jpeg;base64," + base64.b64encode(out_io.getvalue()).decode("utf-8")
 
     bordes = img.filter(ImageFilter.FIND_EDGES)
@@ -765,7 +759,7 @@ def editar_foto_pillow(image_data_url: str, estilo_key: str = "neon") -> str:
     resultado = ImageEnhance.Color(resultado).enhance(1.45 if estilo_key == "anime" else 1.2)
 
     out_io = io.BytesIO()
-    resultado.save(out_io, format="JPEG", quality=88)
+    resultado.save(out_io, format="JPEG", quality=85)
     return "data:image/jpeg;base64," + base64.b64encode(out_io.getvalue()).decode("utf-8")
 
 
@@ -943,7 +937,7 @@ def chat_api():
                 guardar_memoria(mem)
             return jsonify({"reply": f"Listo, lo guardé en mi memoria: «{nota}»."})
 
-    if img_data_url and img_data_url.startswith("data:image/"):
+    if img_data_url and isinstance(img_data_url, str) and img_data_url.startswith("data:image/"):
         img_url, motor = editar_foto_ia(img_data_url, msg or "Editá esta foto", estilo_key)
         url_segura = img_url.replace('"', "&quot;")
         motor_seguro = motor.replace("<", "&lt;").replace(">", "&gt;")
