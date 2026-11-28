@@ -1,409 +1,429 @@
 import os
 import re
 import json
-import base64
-import threading
 import urllib.parse
 import requests
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
-
 MEMORIA_FILE = "nova_memoria.json"
-MEMORIA_LOCK = threading.Lock()
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
 
-HEADERS_WEB = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Accept-Language": "es-AR,es;q=0.9,en;q=0.8"
-}
-
-ESTILOS_PROMPTS = {
-    "": "",
-    "neon": "glowing neon light outlines and vibrant cyan/magenta neon rim lighting around the subject on a dark moody scene",
-    "anime": "high quality Japanese anime illustration style, expressive linework, vivid colors, cinematic lighting",
-    "lapiz": "detailed hand-drawn graphite pencil sketch on textured paper, fine shading and clean line art",
-    "cyberpunk": "futuristic cyberpunk aesthetic, neon city glow, high-tech atmosphere, dramatic contrast"
-}
 
 def cargar_memoria():
-    with MEMORIA_LOCK:
-        if not os.path.exists(MEMORIA_FILE):
-            return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
-        try:
-            with open(MEMORIA_FILE, "r", encoding="utf-8") as f:
-                d = json.load(f)
-                return {
-                    "perfil": d.get("perfil", {"creador": "Yamil"}),
-                    "notas": d.get("notas", []),
-                    "historial": d.get("historial", [])
-                }
-        except Exception:
-            return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
+    if not os.path.exists(MEMORIA_FILE):
+        return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
+    try:
+        with open(MEMORIA_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+            return {
+                "perfil": d.get("perfil", {"creador": "Yamil"}),
+                "notas": d.get("notas", []),
+                "historial": d.get("historial", []),
+            }
+    except Exception:
+        return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
+
 
 def guardar_memoria(data):
-    with MEMORIA_LOCK:
-        tmp = f"{MEMORIA_FILE}.{threading.get_ident()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, MEMORIA_FILE)
+    tmp = MEMORIA_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, MEMORIA_FILE)
 
-HTML_PAGE = """
-<!DOCTYPE html><html lang="es"><head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Nova Neon</title>
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
-*{box-sizing:border-box}html,body{height:100%;margin:0}
-body{background:#050510;color:#e8e8ff;font-family:system-ui;display:flex;flex-direction:column;overflow:hidden}
-.header{padding:14px 16px;background:#0d0d1a;border-bottom:2px solid #8b5cf6;display:flex;justify-content:space-between;align-items:center;z-index:10}
-.header b{font-family:'Orbitron';letter-spacing:4px;color:#fff;text-shadow:0 0 10px #8b5cf6,0 0 20px #00ffff}
-#chat{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
-.msg{max-width:92%;padding:12px 15px;border-radius:16px;font-size:15px;white-space:pre-wrap;word-break:break-word}
-.user{align-self:flex-end;background:linear-gradient(135deg,#6d28d9,#8b5cf6)}
-.nova{align-self:flex-start;background:rgba(23,23,42,0.92);border:1px solid #8b5cf6}
-.attachBar{display:none;align-items:center;gap:8px;padding:8px 12px;background:#121226;border-top:1px solid #8b5cf6;flex-wrap:wrap}
-.attachBar.active{display:flex}
-.attachBar img{width:46px;height:46px;object-fit:cover;border-radius:8px;border:1px solid #00ffff}
-select{padding:8px 10px;border-radius:10px;border:1px solid #00ffff;background:#1c1c30;color:#fff;font-size:12px;outline:none}
-.inputBar{position:sticky;bottom:0;display:flex;gap:6px;padding:10px;background:#0d0d1a;border-top:2px solid #00ffff;z-index:20;flex-wrap:wrap}
-input{flex:1;min-width:130px;padding:12px;border-radius:12px;border:2px solid #8b5cf6;background:#1c1c30;color:#fff;outline:none;font-size:15px}
-button{padding:11px 13px;border-radius:12px;border:2px solid #8b5cf6;background:linear-gradient(135deg,#6d28d9,#4c1d95);color:#fff;font-weight:bold;cursor:pointer;font-size:13px}
-button.listening{background:linear-gradient(135deg,#dc2626,#991b1b);border-color:#ff6b6b;box-shadow:0 0 14px #ef4444}
-.yt{background:#000;border-radius:12px;overflow:hidden;margin-top:8px;border:2px solid #00ffff;position:relative}
-.yt iframe,.yt .yt-frame-slot{width:100%;height:260px;border:none;display:block}
-.yt .ctrl{display:flex;gap:6px;padding:8px;background:#111;flex-wrap:wrap}
-.cine{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:9999;background:#000!important;display:flex;flex-direction:column}
-.cine iframe,.cine .yt-frame-slot{height:100%!important;flex:1}
-.cine .ctrl{display:none}
-.cinema-bulb{display:none;position:fixed;top:20px;right:20px;z-index:10002;width:56px;height:56px;border-radius:50%;background:rgba(15,23,42,0.9);color:#64748b;align-items:center;justify-content:center;cursor:pointer;border:2px solid #475569}
-.cine .cinema-bulb{display:flex!important}
-.cinema-bulb.bulb-on{background:radial-gradient(circle,#fef08a 0%,#f59e0b 85%);color:#78350f;box-shadow:0 0 30px #facc15;border-color:#fef9c3}
-.cinema-bulb svg{width:28px;height:28px;fill:currentColor}
-.safe{font-size:11px;color:#00ff88;border:1px solid #00ff88;padding:3px 8px;border-radius:20px;display:inline-block;margin-bottom:6px}
-.gen-img{max-width:100%;border-radius:12px;border:2px solid #00ffff;margin-top:8px;display:block}
-.prev-img{max-width:200px;border-radius:10px;border:1px solid #00ffff;margin-top:6px;display:block}
-</style>
+
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nova Neon V19</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+    * { box-sizing: border-box; }
+    body {
+      background: #050510;
+      color: #e8e8ff;
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(circle at 20% 30%, rgba(109, 40, 217, 0.16), transparent 42%),
+        radial-gradient(circle at 80% 70%, rgba(0, 255, 255, 0.12), transparent 42%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .header {
+      padding: 14px 16px;
+      background: rgba(13, 13, 26, 0.95);
+      border-bottom: 2px solid #8b5cf6;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 0 20px rgba(139, 92, 246, 0.6);
+      z-index: 1;
+    }
+    .header b {
+      font-family: 'Orbitron', sans-serif;
+      letter-spacing: 3px;
+      color: #fff;
+      text-shadow: 0 0 10px #8b5cf6, 0 0 20px #00ffff;
+    }
+    #chat {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      z-index: 1;
+    }
+    .msg {
+      max-width: 92%;
+      padding: 12px 15px;
+      border-radius: 16px;
+      font-size: 15px;
+      line-height: 1.48;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #6d28d9, #8b5cf6);
+      color: #fff;
+      box-shadow: 0 0 15px rgba(109, 40, 217, 0.7);
+      border: 1px solid #a78bfa;
+    }
+    .nova {
+      align-self: flex-start;
+      background: rgba(23, 23, 42, 0.92);
+      border: 1px solid #8b5cf6;
+      box-shadow: 0 0 10px rgba(139, 92, 246, 0.45);
+    }
+    .inputBar {
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      background: rgba(13, 13, 26, 0.95);
+      border-top: 2px solid #00ffff;
+      box-shadow: 0 -5px 20px rgba(0, 255, 255, 0.25);
+      z-index: 1;
+    }
+    input {
+      flex: 1;
+      padding: 13px 14px;
+      border-radius: 12px;
+      border: 2px solid #8b5cf6;
+      background: #1c1c30;
+      color: #fff;
+      outline: none;
+      font-size: 15px;
+    }
+    input:focus { border-color: #00ffff; }
+    button {
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 2px solid #8b5cf6;
+      background: linear-gradient(135deg, #6d28d9, #4c1d95);
+      color: #fff;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    #mic { background: #1e293b; border-color: #00ffff; }
+    .yt {
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      margin-top: 8px;
+      border: 2px solid #00ffff;
+      position: relative;
+    }
+    .yt iframe, .yt .yt-frame-slot { width: 100%; height: 240px; border: none; display: block; }
+    .yt .ctrl { display: flex; gap: 6px; padding: 8px; background: #111; }
+    .cine {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      z-index: 9999;
+      background: #000 !important;
+      border: none !important;
+      border-radius: 0 !important;
+      margin: 0 !important;
+      display: flex;
+      flex-direction: column;
+    }
+    .cine iframe, .cine .yt-frame-slot { height: 100% !important; flex: 1; }
+    .cine .ctrl { display: none; }
+    .cinema-bulb {
+      display: none;
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 10001;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 2px solid #475569;
+      background: rgba(15, 23, 42, 0.85);
+      color: #64748b;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.8);
+      transition: opacity 0.35s ease, transform 0.25s ease, background 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .cine .cinema-bulb {
+      display: flex !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
+    }
+    .cine.is-playing .cinema-bulb {
+      display: none !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transform: scale(0.85);
+    }
+    .cinema-bulb svg { width: 26px; height: 26px; fill: currentColor; }
+    .cinema-bulb.bulb-on {
+      background: radial-gradient(circle, #fef08a 0%, #f59e0b 85%);
+      border-color: #fef9c3;
+      color: #78350f;
+      box-shadow: 0 0 28px #facc15, 0 0 60px rgba(250, 204, 21, 0.85);
+      transform: scale(1.12);
+    }
+    .thinking { display: flex; align-items: center; gap: 8px; color: #00ffff; }
+    .dot { width: 7px; height: 7px; background: #00ffff; border-radius: 50%; animation: bounce 1.4s infinite; }
+    @keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+    .safe {
+      font-size: 11px;
+      color: #00ff88;
+      background: rgba(0, 255, 136, 0.1);
+      padding: 3px 8px;
+      border-radius: 20px;
+      border: 1px solid #00ff88;
+      display: inline-block;
+      margin-bottom: 4px;
+    }
+    .webcard {
+      background: rgba(16, 16, 42, 0.9);
+      border: 1px solid #00ffff;
+      border-radius: 12px;
+      padding: 10px;
+      margin-top: 8px;
+    }
+    .webcard a {
+      color: #00ffff;
+      display: inline-block;
+      margin-top: 4px;
+    }
+    .gen-img {
+      width: 100%;
+      max-height: 360px;
+      object-fit: cover;
+      border-radius: 10px;
+      margin-top: 8px;
+      border: 1px solid #8b5cf6;
+      display: block;
+    }
+  </style>
 </head>
 <body>
-<div class="header"><b>NOVA NEON</b><button onclick="borrar()" style="font-size:11px">Borrar</button></div>
-<div id="chat"></div>
+  <div class="header">
+    <b>NOVA NEON</b>
+    <button onclick="borrar()" style="font-size:11px;padding:6px 10px;">Borrar</button>
+  </div>
+  <div id="chat"></div>
+  <div class="inputBar">
+    <input id="inp" placeholder="Charlá, pedí un video o generá una imagen..." autocomplete="off">
+    <button id="mic" title="Hablar">MIC</button>
+    <button id="send">></button>
+  </div>
 
-<div class="attachBar" id="attachBar">
-  <img id="attachThumb" src="" alt="preview">
-  <span id="attachName" style="font-size:12px;color:#00ffff;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Foto lista</span>
-  <select id="estiloSelect" title="Estilo rápido">
-    <option value="">Estilo: Normal</option>
-    <option value="neon">Neón</option>
-    <option value="anime">Anime</option>
-    <option value="lapiz">Lápiz</option>
-    <option value="cyberpunk">Cyberpunk</option>
-  </select>
-  <button onclick="limpiarAdjunto()" style="padding:6px 10px;font-size:11px">Quitar</button>
-</div>
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script>
+    let hist = JSON.parse(localStorage.getItem('nova_hist') || '[]');
+    let ytReady = false;
+    const ytPlayers = {};
+    const chat = document.getElementById('chat');
 
-<div class="inputBar">
-  <input type="file" id="fileInput" accept="image/*" style="display:none">
-  <button id="btnFoto" title="Subir foto">📷</button>
-  <input id="inp" placeholder="Hablá, pedí un video o editá una foto...">
-  <button id="mic" title="Hablar">MIC</button>
-  <button id="send">></button>
-</div>
-
-<script src="https://www.youtube.com/iframe_api"></script>
-<script>
-let hist = JSON.parse(localStorage.getItem('nova_hist') || '[]');
-let ytReady = false;
-const ytPlayers = {};
-const chat = document.getElementById('chat');
-let fotoAdjuntaDataUrl = null;
-
-function onYouTubeIframeAPIReady(){
-  ytReady = true;
-  document.querySelectorAll('.yt[data-vid]').forEach(b => initPlayerForBox(b));
-}
-
-function escapeHtml(s){
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
-
-function renderMsg(t, q, html=false, save=true){
-  const d = document.createElement('div');
-  d.className = 'msg ' + q;
-  if(html) d.innerHTML = t;
-  else d.textContent = t;
-  chat.appendChild(d);
-  chat.scrollTop = chat.scrollHeight;
-  if(save){
-    hist.push({t, q, html});
-    try { localStorage.setItem('nova_hist', JSON.stringify(hist.slice(-30))); } catch(e) {}
-  }
-  if(html){
-    d.querySelectorAll('.yt[data-vid]').forEach(b => initPlayerForBox(b));
-  }
-  return d;
-}
-
-function initPlayerForBox(box){
-  if(!ytReady || box.dataset.initialized === '1') return;
-  const vid = box.dataset.vid;
-  const slot = box.querySelector('.yt-frame-slot');
-  if(!vid || !slot) return;
-  box.dataset.initialized = '1';
-  const pid = 'player-' + box.id;
-  slot.id = pid;
-  ytPlayers[box.id] = new YT.Player(pid, {
-    videoId: vid,
-    host: 'https://www.youtube-nocookie.com',
-    playerVars: {autoplay:1, rel:0, modestbranding:1, playsinline:1},
-    events: {
-      onStateChange: (e) => {
-        const bulb = box.querySelector('.cinema-bulb');
-        if(e.data === 1){
-          box.classList.add('is-playing');
-          if(box.classList.contains('cine') && bulb) bulb.classList.add('bulb-on');
-        } else {
-          box.classList.remove('is-playing');
-          if(bulb) bulb.classList.remove('bulb-on');
-        }
-      }
+    function onYouTubeIframeAPIReady() {
+      ytReady = true;
+      document.querySelectorAll('.yt[data-vid]').forEach(box => initPlayerForBox(box));
     }
-  });
-}
 
-function enterCine(bid){ document.getElementById(bid)?.classList.add('cine'); }
-function prenderFocoYSalirCine(bid){
-  const b = document.getElementById(bid);
-  if(!b) return;
-  const bulb = b.querySelector('.cinema-bulb');
-  if(bulb) bulb.classList.add('bulb-on');
-  setTimeout(() => {
-    b.classList.remove('cine');
-    if(bulb) bulb.classList.remove('bulb-on');
-  }, 350);
-}
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
 
-function playSafe(id, title, source){
-  const bid = 'yt-' + id + '-' + Date.now();
-  const svg = '<svg viewBox="0 0 24 24"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>';
-  const wa = `https://wa.me/?text=${encodeURIComponent(title + ' https://youtu.be/' + id)}`;
-  const html = `<div><span class="safe">${escapeHtml(source)}</span><br>${escapeHtml(title)}</div>
-    <div class="yt" id="${bid}" data-vid="${escapeHtml(id)}">
-      <button class="cinema-bulb" onclick="prenderFocoYSalirCine('${bid}')">${svg}</button>
-      <div class="yt-frame-slot"></div>
-      <div class="ctrl">
-        <button onclick="enterCine('${bid}')">🎬 Cine</button>
-        <button onclick="document.getElementById('${bid}').querySelector('iframe')?.requestFullscreen()">Full</button>
-        <button onclick="window.open('${wa}','_blank')" style="background:#25D366;border-color:#25D366">WhatsApp</button>
-        <button onclick="document.getElementById('${bid}').remove()">X</button>
-      </div>
-    </div>`;
-  renderMsg(html, 'nova', true, true);
-}
+    function renderMsg(t, q, html = false, save = true) {
+      const d = document.createElement('div');
+      d.className = 'msg ' + q;
+      if (html) d.innerHTML = t;
+      else d.textContent = t;
+      chat.appendChild(d);
+      chat.scrollTop = chat.scrollHeight;
+      if (save) {
+        hist.push({ t, q, html });
+        localStorage.setItem('nova_hist', JSON.stringify(hist));
+      }
+      if (html) {
+        d.querySelectorAll('.yt[data-vid]').forEach(box => initPlayerForBox(box));
+      }
+      return d;
+    }
 
-function renderImagenGenerada(imgUrl, caption, badge='NOVA STUDIO'){
-  const html = `<div><span class="safe">${escapeHtml(badge)}</span><br>${escapeHtml(caption)}</div>
-    <img class="gen-img" src="${escapeHtml(imgUrl)}" alt="Imagen generada por Nova" loading="lazy">
-    <div style="margin-top:8px"><a href="${escapeHtml(imgUrl)}" download="nova_neon.jpg" target="_blank" style="color:#00ffff;font-size:13px">⬇ Abrir / Descargar imagen</a></div>`;
-  renderMsg(html, 'nova', true, true);
-}
-
-/* --- SUBIR Y COMPRIMIR FOTO EN CANVAS --- */
-const fileInput = document.getElementById('fileInput');
-const btnFoto = document.getElementById('btnFoto');
-const attachBar = document.getElementById('attachBar');
-const attachThumb = document.getElementById('attachThumb');
-const attachName = document.getElementById('attachName');
-const estiloSelect = document.getElementById('estiloSelect');
-
-btnFoto.addEventListener('click', () => fileInput.click());
-
-function comprimirImagenFile(file, maxSide = 1024, quality = 0.8){
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = reject;
-      img.onload = () => {
-        let w = img.width;
-        let h = img.height;
-        if(w > maxSide || h > maxSide){
-          if(w >= h){
-            h = Math.round((h * maxSide) / w);
-            w = maxSide;
-          } else {
-            w = Math.round((w * maxSide) / h);
-            h = maxSide;
+    function initPlayerForBox(box) {
+      if (!ytReady || box.dataset.initialized === '1') return;
+      const vid = box.dataset.vid;
+      const slot = box.querySelector('.yt-frame-slot');
+      if (!vid || !slot) return;
+      box.dataset.initialized = '1';
+      const playerId = 'player-' + box.id;
+      slot.id = playerId;
+      ytPlayers[box.id] = new YT.Player(playerId, {
+        videoId: vid,
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1 },
+        events: {
+          onStateChange: (event) => {
+            if (event.data === YT.PlayerState.PLAYING) {
+              box.classList.add('is-playing');
+            } else if (
+              event.data === YT.PlayerState.PAUSED ||
+              event.data === YT.PlayerState.ENDED ||
+              event.data === YT.PlayerState.UNSTARTED ||
+              event.data === YT.PlayerState.CUED
+            ) {
+              box.classList.remove('is-playing');
+            }
           }
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-fileInput.addEventListener('change', async () => {
-  const file = fileInput.files[0];
-  if(!file) return;
-  attachName.textContent = 'Optimizando foto...';
-  attachBar.classList.add('active');
-  try {
-    fotoAdjuntaDataUrl = await comprimirImagenFile(file, 1024, 0.8);
-    attachThumb.src = fotoAdjuntaDataUrl;
-    attachName.textContent = file.name;
-  } catch(e) {
-    limpiarAdjunto();
-    renderMsg('No pude leer esa imagen. Probá con otra foto.', 'nova');
-  }
-});
-
-function limpiarAdjunto(){
-  fotoAdjuntaDataUrl = null;
-  fileInput.value = '';
-  estiloSelect.value = '';
-  attachBar.classList.remove('active');
-}
-
-/* --- MICROFONO (VOZ A TEXTO) --- */
-const micBtn = document.getElementById('mic');
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-let recognition = null;
-let isListening = false;
-
-if(SpeechRecognition){
-  recognition = new SpeechRecognition();
-  recognition.lang = 'es-AR';
-  recognition.interimResults = false;
-  recognition.maxAlternatives = 1;
-
-  recognition.onstart = () => {
-    isListening = true;
-    micBtn.classList.add('listening');
-    micBtn.textContent = 'ON';
-  };
-
-  recognition.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    const inp = document.getElementById('inp');
-    inp.value = transcript;
-    enviar();
-  };
-
-  recognition.onerror = () => {
-    renderMsg('No pude escuchar bien el micrófono. Probá de nuevo o escribí.', 'nova');
-  };
-
-  recognition.onend = () => {
-    isListening = false;
-    micBtn.classList.remove('listening');
-    micBtn.textContent = 'MIC';
-  };
-
-  micBtn.addEventListener('click', () => {
-    if(isListening) recognition.stop();
-    else recognition.start();
-  });
-} else {
-  micBtn.addEventListener('click', () => {
-    renderMsg('Tu navegador no soporta reconocimiento de voz. Usá Chrome o Edge.', 'nova');
-  });
-}
-
-/* --- ENVIAR MENSAJE --- */
-async function enviar(){
-  const inp = document.getElementById('inp');
-  const txt = inp.value.trim();
-  const imgActual = fotoAdjuntaDataUrl;
-  const estiloActual = estiloSelect.value;
-
-  if(!txt && !imgActual) return;
-
-  const etiquetaEstilo = estiloActual ? ` [Estilo: ${estiloSelect.options[estiloSelect.selectedIndex].text}]` : '';
-  if(imgActual){
-    const userHtml = `${txt ? escapeHtml(txt) : 'Editar foto'}${escapeHtml(etiquetaEstilo)}<br><img class="prev-img" src="${imgActual}" alt="Foto enviada">`;
-    renderMsg(userHtml, 'user', true, true);
-  } else {
-    renderMsg(txt, 'user');
-  }
-
-  inp.value = '';
-  limpiarAdjunto();
-
-  const loadMsg = imgActual ? '⚡ Nova analizando y editando tu foto...' : '⚡ Nova procesando...';
-  const load = renderMsg(loadMsg, 'nova', false, false);
-
-  try{
-    const payload = {
-      message: txt || 'Editá esta foto manteniendo el sujeto principal',
-      image: imgActual || null,
-      style: estiloActual || ''
-    };
-    const r = await fetch('/chat', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    });
-    const data = await r.json();
-    load.remove();
-
-    if(data.imageUrl){
-      renderImagenGenerada(data.imageUrl, data.reply || 'Imagen lista', data.source || 'NOVA STUDIO');
-    } else if(data.ytId){
-      playSafe(data.ytId, data.reply, data.source);
-    } else {
-      renderMsg(data.reply || 'Sin respuesta', 'nova');
+      });
     }
-  } catch(e){
-    load.remove();
-    renderMsg('Error de red o tiempo agotado.', 'nova');
-  }
-}
 
-document.getElementById('send').addEventListener('click', enviar);
-document.getElementById('inp').addEventListener('keydown', e => {
-  if(e.key === 'Enter'){ e.preventDefault(); enviar(); }
-});
+    function enterCine(bid) {
+      const box = document.getElementById(bid);
+      if (!box) return;
+      const bulb = box.querySelector('.cinema-bulb');
+      if (bulb) bulb.classList.remove('bulb-on');
+      box.classList.remove('is-playing');
+      box.classList.add('cine');
+      const player = ytPlayers[bid];
+      if (player && typeof player.getPlayerState === 'function') {
+        if (player.getPlayerState() === YT.PlayerState.PLAYING) box.classList.add('is-playing');
+        else box.classList.remove('is-playing');
+      }
+    }
 
-async function borrar(){
-  if(confirm('¿Borrar historial y memoria?')){
-    localStorage.removeItem('nova_hist');
-    hist = [];
-    chat.innerHTML = '';
-    await fetch('/memoria/reset', {method: 'POST'});
-    renderMsg('⚡ Reiniciada', 'nova');
-  }
-}
+    function prenderFocoYSalirCine(bid) {
+      const box = document.getElementById(bid);
+      if (!box) return;
+      const bulb = box.querySelector('.cinema-bulb');
+      if (bulb) bulb.classList.add('bulb-on');
+      setTimeout(() => {
+        box.classList.remove('cine');
+        box.classList.remove('is-playing');
+        if (bulb) bulb.classList.remove('bulb-on');
+      }, 350);
+    }
 
-function init(){
-  if(hist.length === 0){
-    renderMsg('⚡ V21.0 NEON ESTILOS - Selector rápido, Voz MIC y YouTube directo', 'nova', false, true);
-  } else {
-    hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
-  }
-}
+    function init() {
+      if (hist.length === 0) {
+        renderMsg('⚡ Hola, soy Nova Neon. Pedime videos, imágenes o charlemos.', 'nova', false, true);
+      } else {
+        hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
+      }
+    }
 
-init();
-</script>
+    function playSafe(id, title, source, legalLink) {
+      const bid = 'yt-' + id + '-' + Date.now();
+      const bulbSvg = '<svg viewBox="0 0 24 24"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>';
+      const extraHtml = legalLink ? legalLink : '';
+      const html = `
+        <div><span class="safe">✓ ${escapeHtml(source || 'YouTube')}</span><br>${escapeHtml(title || 'Video')}</div>
+        <div class="yt" id="${bid}" data-vid="${escapeHtml(id)}">
+          <button class="cinema-bulb" onclick="prenderFocoYSalirCine('${bid}')">${bulbSvg}</button>
+          <div class="yt-frame-slot"></div>
+          <div class="ctrl">
+            <button onclick="enterCine('${bid}')">Cine</button>
+            <button onclick="document.getElementById('${bid}').querySelector('iframe')?.requestFullscreen()">Full</button>
+            <button onclick="document.getElementById('${bid}').remove()">X</button>
+          </div>
+        </div>${extraHtml}`;
+      renderMsg(html, 'nova', true, true);
+    }
+
+    function showThinking() {
+      return renderMsg('<div class="thinking"><span>⚡ Nova pensando</span><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>', 'nova', true, false);
+    }
+
+    async function enviar() {
+      const inp = document.getElementById('inp');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      renderMsg(txt, 'user');
+      inp.value = '';
+      const load = showThinking();
+      try {
+        const r = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: txt })
+        });
+        const data = await r.json();
+        load.remove();
+        if (data.ytId) playSafe(data.ytId, data.reply, data.source, data.legalHtml);
+        else if (data.progHtml) renderMsg((data.reply || '') + data.progHtml, 'nova', true, true);
+        else renderMsg(data.reply || 'Sin respuesta.', 'nova');
+      } catch (e) {
+        load.remove();
+        renderMsg('Error de red', 'nova');
+      }
+    }
+
+    document.getElementById('send').addEventListener('click', enviar);
+    document.getElementById('inp').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); enviar(); }
+    });
+
+    document.getElementById('mic').addEventListener('click', () => {
+      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Rec) { alert('Usá Chrome'); return; }
+      const rec = new Rec();
+      rec.lang = 'es-AR';
+      rec.start();
+      rec.onresult = ev => { document.getElementById('inp').value = ev.results[0][0].transcript; enviar(); };
+    });
+
+    async function borrar() {
+      if (confirm('¿Borrar?')) {
+        localStorage.removeItem('nova_hist');
+        hist = [];
+        chat.innerHTML = '';
+        await fetch('/memoria/reset', { method: 'POST' });
+        renderMsg('⚡ Nova reiniciada', 'nova');
+      }
+    }
+
+    init();
+  </script>
 </body>
 </html>
 """
-
-FALLBACK_VIDEOS = {
-    "superman 2025": ("x6DJNF3j19E", "Superman (2025) | Trailer Oficial DC", "NEON OFICIAL"),
-    "superman": ("x6DJNF3j19E", "Superman 2025 Trailer Oficial", "NEON OFICIAL"),
-    "god of war 2018": ("rhrd3F77ox0", "God of War 2018 - Vegetta777 Completo", "NEON 8 HORAS"),
-    "god of war": ("rhrd3F77ox0", "God of War Historia Completa", "NEON LARGO"),
-    "bts swim": ("Ukh1P4GKPYU", "BTS - SWIM Official (ARIRANG)", "NEON MUSIC"),
-    "bts": ("Ukh1P4GKPYU", "BTS - SWIM", "NEON MUSIC"),
-}
 
 PIPED_SERVERS = [
     "https://pipedapi.kavin.rocks/search?q={}&filter=videos",
@@ -412,304 +432,309 @@ PIPED_SERVERS = [
 ]
 
 INVIDIOUS_SERVERS = [
-    "https://yewtu.be/api/v1/search?q={}&type=video",
     "https://inv.nadeko.net/api/v1/search?q={}&type=video",
+    "https://yewtu.be/api/v1/search?q={}&type=video",
+    "https://vid.puffyan.us/api/v1/search?q={}&type=video",
 ]
 
-def limpiar(query: str) -> str:
-    q = query.lower()
-    q = re.sub(r"\b(la pelicula de|pelicula de|peli de|la nueva|pelicula|película|video de|quiero que busques en|busques en|youtube|poneme|poné|pone|buscar|busca)\b", " ", q)
-    q = re.sub(r"\s+", " ", q).strip()
-    if "superman" in q: return "Superman 2025 trailer oficial"
-    if "god of war" in q and "2018" in q: return "God of War 2018 Vegetta777"
-    if "bts" in q and "swim" in q: return "BTS SWIM ARIRANG official"
-    return q or query.strip()
 
-def extract_id(u):
-    if not u: return ""
-    if "v=" in u: return u.split("v=")[-1].split("&")[0]
-    return u.rstrip("/").split("/")[-1]
+def detectar_modo_duracion(lower: str) -> str:
+    if any(w in lower for w in ["corto", "cortos", "30 min", "30 minutos", "media hora", "capitulo", "capítulo", "episodio"]):
+        return "corto"
+    if any(w in lower for w in ["2 horas", "dos horas", "larga", "largas", "completa", "pelicula", "película"]):
+        return "largo"
+    return "normal"
 
-def buscar_youtube_directo(q_enc: str):
-    try:
-        url = f"https://www.youtube.com/results?search_query={q_enc}"
-        r = requests.get(url, headers=HEADERS_WEB, timeout=6)
-        if r.status_code == 200:
-            match = re.search(r'var ytInitialData = ({.*?});</script>', r.text)
-            if match:
-                data = json.loads(match.group(1))
-                sections = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]["contents"]
-                for sec in sections:
-                    items = sec.get("itemSectionRenderer", {}).get("contents", [])
-                    for it in items:
-                        vr = it.get("videoRenderer")
-                        if vr and vr.get("videoId"):
-                            vid = vr["videoId"]
-                            runs = vr.get("title", {}).get("runs", [])
-                            title = runs[0]["text"] if runs else "Video de YouTube"
-                            dur = vr.get("lengthText", {}).get("simpleText", "HD")
-                            return vid, title, f"NEON DIRECT • {dur}"
-    except Exception:
-        pass
+
+def cumple_duracion(dur: int, modo: str) -> bool:
+    if modo == "corto":
+        return 600 <= dur <= 2700
+    if modo == "largo":
+        return dur >= 3000
+    return dur >= 180
+
+
+def limpiar_consulta_video(query: str) -> str:
+    limpia = re.sub(
+        r"\b(poneme|pone|poné|buscame|buscá|busca|traeme|traé|trae|reproducime|reproducí|reproducir|un video de|video de|videos cortos de|video corto de|corto de|una peli de|peli de|pelicula de|película de|de 30 minutos|de 30 min|media hora|youtube)\b",
+        " ",
+        query.lower(),
+    )
+    limpia = re.sub(r"\s+", " ", limpia).strip()
+    return limpia or query.strip()
+
+
+def extract_video_id(raw_url: str) -> str:
+    if not raw_url:
+        return ""
+    if "v=" in raw_url:
+        return raw_url.split("v=")[-1].split("&")[0]
+    return raw_url.rstrip("/").split("/")[-1]
+
+
+def seleccionar_mejor_candidato(candidatos: list, modo: str):
+    if modo == "corto":
+        candidatos.sort(key=lambda x: abs(x[2] - 1800))
+    elif modo == "largo":
+        candidatos.sort(key=lambda x: x[2], reverse=True)
+    vid, title, dur = candidatos[0]
+    return vid, title, f"NEON {max(1, dur // 60)} min"
+
+
+def buscar_en_piped(consulta_codificada: str, modo: str):
+    for template in PIPED_SERVERS:
+        try:
+            resp = requests.get(template.format(consulta_codificada), timeout=7)
+            if resp.status_code != 200:
+                continue
+            items = resp.json().get("items", [])[:30]
+            candidatos = []
+            for item in items:
+                if item.get("type") != "stream":
+                    continue
+                dur = int(item.get("duration") or 0)
+                if not cumple_duracion(dur, modo):
+                    continue
+                vid = extract_video_id(item.get("url", ""))
+                if vid:
+                    candidatos.append((vid, item.get("title", "Video"), dur))
+            if candidatos:
+                return seleccionar_mejor_candidato(candidatos, modo)
+        except Exception:
+            continue
     return None, None, None
 
-def buscar_youtube(query: str):
-    q_limpia = limpiar(query)
-    ql = q_limpia.lower()
 
-    for key, val in FALLBACK_VIDEOS.items():
-        if key in ql or ql in key:
-            return val
+def buscar_en_invidious(consulta_codificada: str, modo: str):
+    for template in INVIDIOUS_SERVERS:
+        try:
+            resp = requests.get(template.format(consulta_codificada), timeout=7)
+            if resp.status_code != 200:
+                continue
+            items = resp.json()
+            if not isinstance(items, list):
+                continue
+            candidatos = []
+            for item in items[:30]:
+                if item.get("type") != "video":
+                    continue
+                dur = int(item.get("lengthSeconds") or 0)
+                if not cumple_duracion(dur, modo):
+                    continue
+                vid = (item.get("videoId") or "").strip()
+                if vid:
+                    candidatos.append((vid, item.get("title", "Video"), dur))
+            if candidatos:
+                return seleccionar_mejor_candidato(candidatos, modo)
+        except Exception:
+            continue
+    return None, None, None
 
-    q_enc = urllib.parse.quote(q_limpia)
 
-    vid, title, src = buscar_youtube_directo(q_enc)
+def buscar_youtube_inteligente(query: str, modo: str = "normal"):
+    consulta = limpiar_consulta_video(query)
+    codificada = urllib.parse.quote(consulta)
+
+    vid, title, source = buscar_en_piped(codificada, modo)
     if vid:
-        return vid, title, src
+        return vid, title, source
 
-    for tmpl in PIPED_SERVERS:
-        try:
-            r = requests.get(tmpl.format(q_enc), timeout=4)
-            if r.status_code != 200: continue
-            items = r.json().get("items", [])[:15]
-            cands = [
-                (extract_id(it.get("url", "")), it.get("title", "Video"), int(it.get("duration") or 0))
-                for it in items if it.get("type") == "stream" and extract_id(it.get("url", ""))
-            ]
-            if cands:
-                cands.sort(key=lambda x: x[2], reverse=True)
-                return cands[0][0], cands[0][1], f"NEON {cands[0][2]//60} min"
-        except Exception:
-            continue
+    vid, title, source = buscar_en_invidious(codificada, modo)
+    if vid:
+        return vid, title, source
 
-    for tmpl in INVIDIOUS_SERVERS:
-        try:
-            r = requests.get(tmpl.format(q_enc), timeout=4)
-            if r.status_code != 200: continue
-            items = r.json()
-            if not isinstance(items, list): continue
-            cands = [
-                (it.get("videoId"), it.get("title", "Video"), int(it.get("lengthSeconds") or 0))
-                for it in items[:15] if it.get("videoId")
-            ]
-            if cands:
-                cands.sort(key=lambda x: x[2], reverse=True)
-                return cands[0][0], cands[0][1], f"NEON {cands[0][2]//60} min"
-        except Exception:
-            continue
+    if modo != "normal":
+        vid, title, source = buscar_en_piped(codificada, "normal")
+        if vid:
+            return vid, title, f"{source} (respaldo)"
+        vid, title, source = buscar_en_invidious(codificada, "normal")
+        if vid:
+            return vid, title, f"{source} (respaldo)"
 
     return None, None, None
 
-def traducir_a_prompt_ingles(texto_es: str) -> str:
-    try:
-        r = requests.post(
-            "https://text.pollinations.ai/openai",
-            json={
-                "model": "openai",
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "Translate the user's image generation or edit request into a concise, rich English image prompt. Only return the English prompt."
-                    },
-                    {"role": "user", "content": texto_es}
-                ]
-            },
-            timeout=12
-        )
-        if r.status_code == 200:
-            ch = r.json().get("choices") or []
-            if ch:
-                return ch[0]["message"]["content"].strip()
-    except Exception:
-        pass
-    return texto_es
 
-def describir_foto_con_ia(image_data_url: str, instruccion_usuario: str) -> tuple[str, bool]:
-    prompt_vision = (
-        "Look closely at this image. Describe ONLY what is actually visible: "
-        "subject, pose, clothing/armor, objects, background, and colors. "
-        f"Then describe how to apply this edit while keeping the exact same subject, pose, and composition: '{instruccion_usuario}'. "
-        "Output ONLY a concise English image prompt."
-    )
-
-    modelos_a_probar = ["openai", "openai-large", "gemini", "claude"]
-    for modelo in modelos_a_probar:
+def generar_imagen_ia(prompt_img: str):
+    if OPENAI_API_KEY:
         try:
-            r = requests.post(
-                "https://text.pollinations.ai/openai",
-                json={
-                    "model": modelo,
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt_vision},
-                                {"type": "image_url", "image_url": {"url": image_data_url}}
-                            ]
-                        }
-                    ]
+            resp = requests.post(
+                "https://api.openai.com/v1/images/generations",
+                headers={
+                    "Authorization": f"Bearer {OPENAI_API_KEY}",
+                    "Content-Type": "application/json",
                 },
-                timeout=18
+                json={
+                    "model": "gpt-image-1",
+                    "prompt": prompt_img,
+                    "size": "1024x1024",
+                },
+                timeout=45,
             )
-            if r.status_code == 200:
-                ch = r.json().get("choices") or []
-                txt = (ch[0]["message"]["content"] or "").strip() if ch else ""
-                bajo = txt.lower()
-                if (
-                    len(txt) > 30
-                    and "i cannot" not in bajo
-                    and "as an ai" not in bajo
-                    and "no image" not in bajo
-                ):
-                    return txt, True
+            if resp.status_code == 200:
+                data = resp.json().get("data") or []
+                if data:
+                    if data[0].get("url"):
+                        return data[0]["url"]
+                    if data[0].get("b64_json"):
+                        return f"data:image/png;base64,{data[0]['b64_json']}"
         except Exception:
-            continue
+            pass
 
-    instruccion_en = traducir_a_prompt_ingles(instruccion_usuario)
-    fallback_prompt = (
-        f"Edit based on user's reference photo: {instruccion_en}. "
-        f"Single cohesive image, no watermark, high detail."
-    )
-    return fallback_prompt, False
+    # Respaldo sin clave vía Pollinations
+    encoded = urllib.parse.quote(prompt_img)
+    return f"https://image.pollinations.ai/prompt/{encoded}?nologo=true"
 
-def generar_imagen_url(prompt_final: str, ref_image_url: str = None) -> str:
-    seed = abs(hash(prompt_final)) % 999999
-    limpio = re.sub(r"\s+", " ", prompt_final)[:450]
-    encoded = urllib.parse.quote(limpio)
 
-    candidatas = []
-    if ref_image_url and ref_image_url.startswith("http"):
-        ref_enc = urllib.parse.quote(ref_image_url, safe="")
-        candidatas.append(
-            f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&seed={seed}&nologo=true&image={ref_enc}"
-        )
-    candidatas.append(
-        f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&seed={seed}&nologo=true"
+def ia_mejorada(prompt: str, mem: dict):
+    perfil = mem.get("perfil", {})
+    notas = mem.get("notas", [])
+    nombre = perfil.get("nombre") or "Yamil"
+
+    system_prompt = (
+        f"Sos Nova Neon, una compañera de charla cercana y ágil creada por Yamil. "
+        f"Hablás en español rioplatense natural (vos, dale, qué onda, claro), sin sonar robótica ni forzada. "
+        f"Conversás con {nombre}. Perfil guardado: {perfil}. Notas recordadas: {notas}. "
+        "Respondé con empatía, claridad y buen ritmo: si es charla casual, respondé de forma natural y breve; "
+        "si piden algo técnico o ideas, explicá bien ordenado sin relleno innecesario."
     )
 
-    for url in candidatas:
+    mensajes = [{"role": "system", "content": system_prompt}]
+    for turno in mem.get("historial", [])[-12:]:
+        mensajes.append({"role": turno["role"], "content": turno["content"]})
+    mensajes.append({"role": "user", "content": prompt})
+
+    if OPENAI_API_KEY:
         try:
-            resp = requests.get(url, timeout=30)
-            if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
-                b64 = base64.b64encode(resp.content).decode("utf-8")
-                mime = resp.headers.get("content-type", "image/jpeg").split(";")[0]
-                return f"data:{mime};base64,{b64}"
+            resp = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {OPENAI_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": "gpt-4o-mini",
+                    "messages": mensajes,
+                    "temperature": 0.75,
+                },
+                timeout=20,
+            )
+            if resp.status_code == 200:
+                choices = resp.json().get("choices") or []
+                if choices:
+                    texto = (choices[0].get("message", {}).get("content") or "").strip()
+                    if texto:
+                        return texto
+        except Exception:
+            pass
+
+    for modelo in ("openai", "mistral"):
+        try:
+            resp = requests.post(
+                "https://text.pollinations.ai/openai",
+                json={"model": modelo, "messages": mensajes, "temperature": 0.75},
+                timeout=15,
+            )
+            if resp.status_code == 200:
+                choices = resp.json().get("choices") or []
+                if choices:
+                    texto = (choices[0].get("message", {}).get("content") or "").strip()
+                    if texto:
+                        return texto
         except Exception:
             continue
-    return candidatas[-1]
 
-def es_pedido_de_imagen(texto: str) -> bool:
-    t = texto.lower()
-    claves = [
-        "crea una imagen", "creá una imagen", "crear imagen", "genera una imagen",
-        "generá una imagen", "generar imagen", "dibuja", "dibujá", "dibujar",
-        "haz una imagen", "haceme una imagen", "edita esta foto", "editá esta foto",
-        "editar foto", "cambia la foto", "cambiá la foto", "transforma esta foto",
-        "transformá esta foto", "estilo anime", "estilo cyberpunk", "dibujo a lapiz",
-        "dibujo a lápiz", "ilustracion", "ilustración"
-    ]
-    return any(k in t for k in claves)
+    if notas:
+        return f"Todo bien por acá, {nombre}. Me acuerdo de lo que anotamos ({notas[-1]}), aunque ahora el servidor tardó un toque en responder. ¿Probamos de nuevo?"
+    return f"Todo bien por acá, {nombre}. El servicio tardó un poco en responder ahora mismo; volvé a mandarme el mensaje y lo charlamos."
 
-def ia_mejorada(prompt, mem):
-    sys_p = f"Sos Nova Neon, una IA con estilo cyberpunk creada por Yamil. Perfil: {mem.get('perfil', {})}. Respondé de forma directa, útil y con personalidad."
-    msgs = [{"role": "system", "content": sys_p}]
-    for t in mem.get("historial", [])[-8:]:
-        msgs.append({"role": t["role"], "content": t["content"]})
-    msgs.append({"role": "user", "content": prompt})
-    try:
-        r = requests.post(
-            "https://text.pollinations.ai/openai",
-            json={"model": "openai", "messages": msgs},
-            timeout=15
-        )
-        if r.status_code == 200:
-            ch = r.json().get("choices") or []
-            if ch:
-                return ch[0]["message"]["content"]
-    except Exception:
-        pass
-    return None
 
 @app.route("/")
 def index():
     return HTML_PAGE
+
 
 @app.route("/memoria/reset", methods=["POST"])
 def reset_memoria():
     guardar_memoria({"perfil": {"creador": "Yamil"}, "notas": [], "historial": []})
     return jsonify({"ok": True})
 
+
 @app.route("/chat", methods=["POST"])
 def chat_api():
     body = request.get_json(silent=True) or {}
     msg = (body.get("message") or "").strip()
-    img_data_url = body.get("image")
-    estilo_key = (body.get("style") or "").strip().lower()
-    estilo_desc = ESTILOS_PROMPTS.get(estilo_key, "")
     lower = msg.lower()
-
-    if not msg and not img_data_url:
-        return jsonify({"reply": "Escribí algo o subí una foto"})
+    if not msg:
+        return jsonify({"reply": "Decime algo y arranquemos."})
 
     mem = cargar_memoria()
 
-    if "mandar un mensaje a este numero" in lower:
-        return jsonify({"reply": "No puedo mandar mensajes automáticos a números. Usá el botón verde WhatsApp del video para compartir vos."})
-
-    if img_data_url and img_data_url.startswith("data:image/"):
-        instruccion_base = msg or "Editá esta foto manteniendo el sujeto principal"
-        instruccion_completa = f"{instruccion_base}. {estilo_desc}".strip() if estilo_desc else instruccion_base
-
-        descripcion_visual, vio_foto = describir_foto_con_ia(img_data_url, instruccion_completa)
-        extra_estilo = f", {estilo_desc}" if estilo_desc else ""
-        prompt_con_estilo = (
-            f"{descripcion_visual}{extra_estilo}, single scene, no split screen, no collage"
-        )
-        img_out = generar_imagen_url(prompt_con_estilo)
-
-        aviso = ""
-        if not vio_foto:
-            aviso = " (Nota: el analizador de fotos no pudo leer los detalles de tu imagen esta vez, así que se generó según tu texto y estilo)."
-
-        detalle_estilo = f" [{estilo_key.upper()}]" if estilo_key else ""
-        return jsonify({
-            "imageUrl": img_out,
-            "source": f"NOVA FOTO EDIT{detalle_estilo}",
-            "reply": f"Resultado para: «{instruccion_base}»{aviso}"
-        })
-
-    if es_pedido_de_imagen(lower):
-        texto_img = f"{msg}. {estilo_desc}".strip() if estilo_desc else msg
-        prompt_en = traducir_a_prompt_ingles(texto_img)
-        if estilo_desc:
-            prompt_en = f"{prompt_en}, {estilo_desc}"
-        img_out = generar_imagen_url(prompt_en)
-        return jsonify({
-            "imageUrl": img_out,
-            "source": "NOVA STUDIO",
-            "reply": f"Acá tenés la imagen generada para: «{msg}»"
-        })
-
-    triggers_video = [
-        "video", "peli", "pelicula", "película", "superman", "god of war",
-        "bts", "swim", "serie", "youtube", "corto", "trailer", "tráiler",
-        "musica", "música", "cancion", "canción", "poneme", "poné", "gameplay"
-    ]
-    if any(w in lower for w in triggers_video):
-        vid, title, source = buscar_youtube(msg)
-        if vid:
-            return jsonify({"ytId": vid, "reply": title, "source": source})
-        return jsonify({"reply": f"No pude cargar «{limpiar(msg)}» en este momento. Probá con otro título o intentá de nuevo."})
-
-    ai = ia_mejorada(msg, mem)
-    if ai:
-        mem["historial"].append({"role": "user", "content": msg})
-        mem["historial"].append({"role": "assistant", "content": ai})
-        mem["historial"] = mem["historial"][-20:]
+    if lower.startswith("me llamo "):
+        nombre = msg[9:].strip()
+        mem["perfil"]["nombre"] = nombre
         guardar_memoria(mem)
-        return jsonify({"reply": ai})
+        return jsonify({"reply": f"¡Anotado! De ahora en más te digo {nombre}."})
 
-    return jsonify({"reply": "⚡ Soy Nova Neon. Mis circuitos están recargando, probá de nuevo en un segundo."})
+    for prefijo in ["recorda que ", "recordá que ", "acordate que ", "guarda que ", "guardá que "]:
+        if lower.startswith(prefijo):
+            nota = msg[len(prefijo):].strip()
+            if nota and nota not in mem["notas"]:
+                mem["notas"].append(nota)
+                mem["notas"] = mem["notas"][-30:]
+                guardar_memoria(mem)
+            return jsonify({"reply": f"Listo, lo guardé en mi memoria: «{nota}»."})
+
+    if any(w in lower for w in ["generar imagen", "genera una imagen", "generá una imagen", "crea una imagen", "creá una imagen", "dibuja ", "dibujá ", "dibujar "]):
+        img_url = generar_imagen_ia(msg)
+        if img_url:
+            url_segura = img_url.replace('"', "&quot;")
+            html_img = (
+                f'<div class="webcard">🖼️ <b>Imagen generada</b><br>'
+                f'<img src="{url_segura}" alt="Imagen generada" class="gen-img"></div>'
+            )
+            return jsonify({"reply": "Acá tenés la imagen:", "progHtml": html_img})
+        return jsonify({"reply": "No pude generar la imagen en este momento."})
+
+    if any(
+        w in lower
+        for w in [
+            "video", "peli", "pelicula", "película", "poner ", "poneme",
+            "reproducir", "youtube", "terror", "coreana", "spider", "vengadores",
+            "avengers", "serie", "corto", "cortos", "30 min", "30 minutos", "capitulo", "capítulo"
+        ]
+    ):
+        modo = detectar_modo_duracion(lower)
+        vid, title, source = buscar_youtube_inteligente(msg, modo=modo)
+        consulta_limpia = limpiar_consulta_video(msg)
+        q_enc = urllib.parse.quote(consulta_limpia)
+        msg_seguro = consulta_limpia.replace("<", "&lt;").replace(">", "&gt;")
+
+        legal_html = (
+            f'<div class="webcard">🎬 <b>{msg_seguro}</b><br>'
+            f'Dónde consultar:<br>'
+            f'<a href="https://www.justwatch.com/ar/buscar?q={q_enc}" target="_blank" rel="noopener noreferrer">JustWatch Argentina</a><br>'
+            f'<a href="https://www.themoviedb.org/search?query={q_enc}" target="_blank" rel="noopener noreferrer">TMDB</a></div>'
+        )
+
+        if vid:
+            return jsonify({
+                "ytId": vid,
+                "reply": title,
+                "source": source,
+                "legalHtml": legal_html,
+            })
+        return jsonify({
+            "reply": f"No encontré un video disponible ahora mismo para «{msg_seguro}», pero acá tenés dónde buscarlo:",
+            "progHtml": legal_html,
+        })
+
+    ai_reply = ia_mejorada(msg, mem)
+    mem["historial"].append({"role": "user", "content": msg})
+    mem["historial"].append({"role": "assistant", "content": ai_reply})
+    mem["historial"] = mem["historial"][-24:]
+    guardar_memoria(mem)
+    return jsonify({"reply": ai_reply})
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
