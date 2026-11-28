@@ -120,7 +120,7 @@ function renderMsg(t, q, html=false, save=true){
   chat.scrollTop = chat.scrollHeight;
   if(save){
     hist.push({t, q, html});
-    try { localStorage.setItem('nova_hist', JSON.stringify(hist.slice(-40))); } catch(e) {}
+    try { localStorage.setItem('nova_hist', JSON.stringify(hist.slice(-30))); } catch(e) {}
   }
   if(html){
     d.querySelectorAll('.yt[data-vid]').forEach(b => initPlayerForBox(b));
@@ -188,11 +188,11 @@ function playSafe(id, title, source){
 function renderImagenGenerada(imgUrl, caption, badge='NOVA STUDIO'){
   const html = `<div><span class="safe">${escapeHtml(badge)}</span><br>${escapeHtml(caption)}</div>
     <img class="gen-img" src="${escapeHtml(imgUrl)}" alt="Imagen generada por Nova" loading="lazy">
-    <div style="margin-top:8px"><a href="${escapeHtml(imgUrl)}" download="nova_neon.png" target="_blank" style="color:#00ffff;font-size:13px">⬇ Abrir / Descargar imagen</a></div>`;
+    <div style="margin-top:8px"><a href="${escapeHtml(imgUrl)}" download="nova_neon.jpg" target="_blank" style="color:#00ffff;font-size:13px">⬇ Abrir / Descargar imagen</a></div>`;
   renderMsg(html, 'nova', true, true);
 }
 
-/* --- SUBIR FOTO --- */
+/* --- SUBIR Y COMPRIMIR FOTO EN CANVAS --- */
 const fileInput = document.getElementById('fileInput');
 const btnFoto = document.getElementById('btnFoto');
 const attachBar = document.getElementById('attachBar');
@@ -201,17 +201,51 @@ const attachName = document.getElementById('attachName');
 
 btnFoto.addEventListener('click', () => fileInput.click());
 
-fileInput.addEventListener('change', () => {
+function comprimirImagenFile(file, maxSide = 1024, quality = 0.8){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => {
+        let w = img.width;
+        let h = img.height;
+        if(w > maxSide || h > maxSide){
+          if(w >= h){
+            h = Math.round((h * maxSide) / w);
+            w = maxSide;
+          } else {
+            w = Math.round((w * maxSide) / h);
+            h = maxSide;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+fileInput.addEventListener('change', async () => {
   const file = fileInput.files[0];
   if(!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    fotoAdjuntaDataUrl = reader.result;
+  attachName.textContent = 'Optimizando foto...';
+  attachBar.classList.add('active');
+  try {
+    fotoAdjuntaDataUrl = await comprimirImagenFile(file, 1024, 0.8);
     attachThumb.src = fotoAdjuntaDataUrl;
     attachName.textContent = file.name;
-    attachBar.classList.add('active');
-  };
-  reader.readAsDataURL(file);
+  } catch(e) {
+    limpiarAdjunto();
+    renderMsg('No pude leer esa imagen. Probá con otra foto.', 'nova');
+  }
 });
 
 function limpiarAdjunto(){
@@ -288,7 +322,7 @@ async function enviar(){
 
   try{
     const payload = {
-      message: txt || 'Editá esta foto con estilo cyberpunk neón espectacular',
+      message: txt || 'Editá esta foto manteniendo el sujeto principal y agregá estilo neón dibujado',
       image: imgActual || null
     };
     const r = await fetch('/chat', {
@@ -308,7 +342,7 @@ async function enviar(){
     }
   } catch(e){
     load.remove();
-    renderMsg('Error de red o imagen demasiado pesada.', 'nova');
+    renderMsg('Error de red o tiempo agotado.', 'nova');
   }
 }
 
@@ -329,7 +363,7 @@ async function borrar(){
 
 function init(){
   if(hist.length === 0){
-    renderMsg('⚡ V20.0 NEON FULL - Voz MIC, YouTube directo y Edición/Creación de imágenes con foto', 'nova', false, true);
+    renderMsg('⚡ V20.1 NEON FULL - Fotos optimizadas, Voz MIC y YouTube directo', 'nova', false, true);
   } else {
     hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
   }
@@ -445,38 +479,6 @@ def buscar_youtube(query: str):
 
     return None, None, None
 
-def describir_foto_con_ia(image_data_url: str, instruccion_usuario: str) -> str:
-    """Usa visión por IA para describir detalladamente la foto y aplicar lo que pidió el usuario."""
-    prompt_vision = (
-        "Describí en detalle lo que aparece en esta imagen (sujetos, ropa, poses, expresiones, objetos, "
-        "fondo, iluminación, colores y estilo). Luego explicá cómo aplicar esta edición o transformación: "
-        f"'{instruccion_usuario}'. Respondé en inglés claro y detallado para que sirva como prompt visual."
-    )
-    try:
-        r = requests.post(
-            "https://text.pollinations.ai/openai",
-            json={
-                "model": "openai",
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": prompt_vision},
-                            {"type": "image_url", "image_url": {"url": image_data_url}}
-                        ]
-                    }
-                ]
-            },
-            timeout=25
-        )
-        if r.status_code == 200:
-            ch = r.json().get("choices") or []
-            if ch:
-                return ch[0]["message"]["content"].strip()
-    except Exception:
-        pass
-    return f"Image inspired by photo. Requested edit/style: {instruccion_usuario}"
-
 def traducir_a_prompt_ingles(texto_es: str) -> str:
     try:
         r = requests.post(
@@ -486,7 +488,7 @@ def traducir_a_prompt_ingles(texto_es: str) -> str:
                 "messages": [
                     {
                         "role": "system",
-                        "content": "Translate the user's image generation request into a concise, rich English image prompt. Only return the English prompt."
+                        "content": "Translate the user's image generation or edit request into a concise, rich English image prompt. Only return the English prompt."
                     },
                     {"role": "user", "content": texto_es}
                 ]
@@ -501,21 +503,80 @@ def traducir_a_prompt_ingles(texto_es: str) -> str:
         pass
     return texto_es
 
-def generar_imagen_url(prompt_final: str, es_edicion: bool = False) -> str:
-    """Genera una URL de imagen con Pollinations y la verifica."""
+def describir_foto_con_ia(image_data_url: str, instruccion_usuario: str) -> str:
+    prompt_vision = (
+        "Analyze this image in detail: main subject (animal, person, object), fur/clothing colors, "
+        "pose/action, background, and composition. Then describe how to apply this exact edit: "
+        f"'{instruccion_usuario}'. Keep the main subject and pose recognizable. Write the final prompt in English."
+    )
+    payloads = [
+        {
+            "model": "openai",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt_vision},
+                        {"type": "image_url", "image_url": {"url": image_data_url}}
+                    ]
+                }
+            ]
+        },
+        {
+            "model": "openai-large",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt_vision},
+                        {"type": "image_url", "image_url": {"url": image_data_url}}
+                    ]
+                }
+            ]
+        }
+    ]
+    for p in payloads:
+        try:
+            r = requests.post("https://text.pollinations.ai/openai", json=p, timeout=25)
+            if r.status_code == 200:
+                ch = r.json().get("choices") or []
+                txt = (ch[0]["message"]["content"] or "").strip() if ch else ""
+                if txt and len(txt) > 25 and "i cannot" not in txt.lower():
+                    return txt
+        except Exception:
+            continue
+
+    instruccion_en = traducir_a_prompt_ingles(instruccion_usuario)
+    return (
+        f"Keep the exact subject, pose, and composition from the reference photo. "
+        f"Apply edit: {instruccion_en}. High detail, clean composition."
+    )
+
+def generar_imagen_url(prompt_final: str, ref_image_url: str = None) -> str:
     seed = abs(hash(prompt_final)) % 999999
     limpio = re.sub(r"\s+", " ", prompt_final)[:450]
     encoded = urllib.parse.quote(limpio)
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&seed={seed}&nologo=true"
-    try:
-        resp = requests.get(url, timeout=25)
-        if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
-            b64 = base64.b64encode(resp.content).decode("utf-8")
-            mime = resp.headers.get("content-type", "image/jpeg").split(";")[0]
-            return f"data:{mime};base64,{b64}"
-    except Exception:
-        pass
-    return url
+
+    candidatas = []
+    if ref_image_url and ref_image_url.startswith("http"):
+        ref_enc = urllib.parse.quote(ref_image_url, safe="")
+        candidatas.append(
+            f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&seed={seed}&nologo=true&image={ref_enc}"
+        )
+    candidatas.append(
+        f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&seed={seed}&nologo=true"
+    )
+
+    for url in candidatas:
+        try:
+            resp = requests.get(url, timeout=30)
+            if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
+                b64 = base64.b64encode(resp.content).decode("utf-8")
+                mime = resp.headers.get("content-type", "image/jpeg").split(";")[0]
+                return f"data:{mime};base64,{b64}"
+        except Exception:
+            continue
+    return candidatas[-1]
 
 def es_pedido_de_imagen(texto: str) -> bool:
     t = texto.lower()
@@ -573,28 +634,29 @@ def chat_api():
     if "mandar un mensaje a este numero" in lower:
         return jsonify({"reply": "No puedo mandar mensajes automáticos a números. Usá el botón verde WhatsApp del video para compartir vos."})
 
-    # 1. Si hay foto adjunta -> analizar y crear imagen editada según instrucción
     if img_data_url and img_data_url.startswith("data:image/"):
-        instruccion = msg or "Editá esta foto mejorando la iluminación y dándole un toque cinematográfico neón"
+        instruccion = msg or "Editá esta foto manteniendo el sujeto principal y agregá estilo neón dibujado"
         descripcion_visual = describir_foto_con_ia(img_data_url, instruccion)
-        img_out = generar_imagen_url(descripcion_visual, es_edicion=True)
+        prompt_con_estilo = (
+            f"{descripcion_visual}, single cohesive scene, no collage, no split grid, "
+            f"preserve subject identity and pose"
+        )
+        img_out = generar_imagen_url(prompt_con_estilo)
         return jsonify({
             "imageUrl": img_out,
             "source": "NOVA FOTO EDIT",
             "reply": f"Listo, apliqué: «{instruccion}» a partir de tu foto."
         })
 
-    # 2. Si pide crear/generar/dibujar una imagen por texto
     if es_pedido_de_imagen(lower):
         prompt_en = traducir_a_prompt_ingles(msg)
-        img_out = generar_imagen_url(prompt_en, es_edicion=False)
+        img_out = generar_imagen_url(prompt_en)
         return jsonify({
             "imageUrl": img_out,
             "source": "NOVA STUDIO",
             "reply": f"Acá tenés la imagen generada para: «{msg}»"
         })
 
-    # 3. Búsqueda de videos en YouTube
     triggers_video = [
         "video", "peli", "pelicula", "película", "superman", "god of war",
         "bts", "swim", "serie", "youtube", "corto", "trailer", "tráiler",
@@ -606,7 +668,6 @@ def chat_api():
             return jsonify({"ytId": vid, "reply": title, "source": source})
         return jsonify({"reply": f"No pude cargar «{limpiar(msg)}» en este momento. Probá con otro título o intentá de nuevo."})
 
-    # 4. Chat normal con IA y memoria
     ai = ia_mejorada(msg, mem)
     if ai:
         mem["historial"].append({"role": "user", "content": msg})
