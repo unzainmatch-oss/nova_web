@@ -1,5 +1,10 @@
-import os, json, urllib.parse, requests
+import os
+import re
+import json
+import urllib.parse
+import requests
 from flask import Flask, request, jsonify
+
 app = Flask(__name__)
 MEMORIA_FILE = "nova_memoria.json"
 
@@ -8,14 +13,20 @@ def cargar_memoria():
         return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
     try:
         with open(MEMORIA_FILE, "r", encoding="utf-8") as f:
-            d=json.load(f)
-            return {"perfil": d.get("perfil",{}), "notas": d.get("notas",[]), "historial": d.get("historial",[])}
-    except: return {"perfil": {}, "notas": [], "historial": []}
+            d = json.load(f)
+            return {
+                "perfil": d.get("perfil", {"creador": "Yamil"}),
+                "notas": d.get("notas", []),
+                "historial": d.get("historial", []),
+            }
+    except:
+        return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
 
 def guardar_memoria(data):
-    tmp=MEMORIA_FILE+".tmp"
-    with open(tmp,"w",encoding="utf-8") as f: json.dump(data,f,ensure_ascii=False,indent=2)
-    os.replace(tmp,MEMORIA_FILE)
+    tmp = MEMORIA_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, MEMORIA_FILE)
 
 HTML_PAGE = """
 <!DOCTYPE html><html lang="es"><head>
@@ -31,7 +42,7 @@ body{background:#050510;color:#e8e8ff;font-family:system-ui;display:flex;flex-di
 .msg{max-width:92%;padding:12px 15px;border-radius:16px;font-size:15px;white-space:pre-wrap;word-break:break-word}
 .user{align-self:flex-end;background:linear-gradient(135deg,#6d28d9,#8b5cf6)}
 .nova{align-self:flex-start;background:rgba(23,23,42,0.92);border:1px solid #8b5cf6}
-.inputBar{position:sticky;bottom:0;display:flex;gap:8px;padding:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));background:#0d0d1a;border-top:2px solid #00ffff;z-index:20}
+.inputBar{position:sticky;bottom:0;display:flex;gap:8px;padding:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));background:#0d0d1a;border-top:2px solid #00ffff;z-index:20;flex-shrink:0}
 input{flex:1;padding:14px;border-radius:12px;border:2px solid #8b5cf6;background:#1c1c30;color:#fff;outline:none;font-size:16px}
 button{padding:12px 16px;border-radius:12px;border:2px solid #8b5cf6;background:linear-gradient(135deg,#6d28d9,#4c1d95);color:#fff;font-weight:bold;cursor:pointer}
 .yt{background:#000;border-radius:12px;overflow:hidden;margin-top:8px;border:2px solid #00ffff;position:relative}
@@ -44,7 +55,7 @@ button{padding:12px 16px;border-radius:12px;border:2px solid #8b5cf6;background:
 .cine .cinema-bulb{display:flex!important}
 .cinema-bulb.bulb-on{background:radial-gradient(circle,#fef08a 0%,#f59e0b 85%);color:#78350f;box-shadow:0 0 30px #facc15;border-color:#fef9c3}
 .cinema-bulb svg{width:28px;height:28px;fill:currentColor}
-.safe{font-size:11px;color:#00ff88;border:1px solid #00ff88;padding:3px 8px;border-radius:20px;display:inline-block}
+.safe{font-size:11px;color:#00ff88;border:1px solid #00ff88;padding:3px 8px;border-radius:20px;display:inline-block;margin-bottom:4px}
 .webcard{background:rgba(16,16,42,0.9);border:1px solid #00ffff;border-radius:12px;padding:10px;margin-top:8px}
 .webcard a{color:#00ffff}
 </style>
@@ -52,7 +63,7 @@ button{padding:12px 16px;border-radius:12px;border:2px solid #8b5cf6;background:
 <body>
 <div class="header"><b>NOVA NEON</b><button onclick="borrar()" style="font-size:11px">Borrar</button></div>
 <div id="chat"></div>
-<div class="inputBar"><input id="inp" placeholder="Ej: Superman 2025 peli completa"><button id="mic">MIC</button><button id="send">></button></div>
+<div class="inputBar"><input id="inp" placeholder="Ej: Superman 2025"><button id="mic">MIC</button><button id="send">></button></div>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
 let hist=JSON.parse(localStorage.getItem('nova_hist')||'[]');
@@ -75,138 +86,4 @@ function initPlayerForBox(box){
   ytPlayers[box.id]=new YT.Player(pid,{videoId:vid,host:'https://www.youtube-nocookie.com',playerVars:{autoplay:1,rel:0,modestbranding:1,playsinline:1},
   events:{onStateChange:(e)=>{ const bulb=box.querySelector('.cinema-bulb'); if(e.data===1){ box.classList.add('is-playing'); if(box.classList.contains('cine')&&bulb) bulb.classList.add('bulb-on'); } else { box.classList.remove('is-playing'); if(bulb) bulb.classList.remove('bulb-on'); } }}});
 }
-function enterCine(bid){ document.getElementById(bid)?.classList.add('cine'); }
-function prenderFocoYSalirCine(bid){ const b=document.getElementById(bid); if(!b) return; const bulb=b.querySelector('.cinema-bulb'); if(bulb) bulb.classList.add('bulb-on'); setTimeout(()=>{ b.classList.remove('cine'); if(bulb) bulb.classList.remove('bulb-on'); },350); }
-function init(){ if(hist.length===0){ renderMsg('⚡ Nova Neon V18.3 - Buscador doble + foquito fix. Pedime "Superman 2025"','nova',false,true); } else { hist.forEach(x=>renderMsg(x.t,x.q,x.html,false)); } }
-function playSafe(id,title,source,legal){
-  const bid='yt-'+id+'-'+Date.now();
-  const svg='<svg viewBox="0 0 24 24"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>';
-  const wa=`https://wa.me/?text=${encodeURIComponent(title+' https://youtu.be/'+id)}`;
-  const html=`<div><span class="safe">${escapeHtml(source)}</span><br>${escapeHtml(title)}</div><div class="yt" id="${bid}" data-vid="${escapeHtml(id)}"><button class="cinema-bulb" onclick="prenderFocoYSalirCine('${bid}')">${svg}</button><div class="yt-frame-slot"></div><div class="ctrl"><button onclick="enterCine('${bid}')">🎬 Cine</button><button onclick="document.getElementById('${bid}').querySelector('iframe')?.requestFullscreen()">Full</button><button onclick="window.open('${wa}','_blank')" style="background:#25D366;border-color:#25D366">WhatsApp</button><button onclick="document.getElementById('${bid}').remove()">X</button></div></div>${legal||''}`;
-  renderMsg(html,'nova',true,true);
-}
-async function enviar(){
-  const inp=document.getElementById('inp'); const txt=inp.value.trim(); if(!txt) return;
-  renderMsg(txt,'user'); inp.value='';
-  const load=renderMsg('⚡ Nova pensando...','nova',false,false);
-  try{
-    const r=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:txt})});
-    const data=await r.json(); load.remove();
-    if(data.ytId) playSafe(data.ytId,data.reply,data.source,data.legalHtml);
-    else renderMsg(data.reply||'Sin respuesta','nova');
-  }catch(e){ load.remove(); renderMsg('Error de red','nova'); }
-}
-document.getElementById('send').addEventListener('click',enviar);
-document.getElementById('inp').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); enviar(); }});
-async function borrar(){ if(confirm('¿Borrar?')){ localStorage.removeItem('nova_hist'); hist=[]; chat.innerHTML=''; await fetch('/memoria/reset',{method:'POST'}); renderMsg('⚡ Reiniciada','nova'); } }
-init();
-</script>
-</body>
-</html>
-"""
-PIPED = [
-    "https://pipedapi.kavin.rocks/search?q={}&filter=videos",
-    "https://pipedapi.adminforge.de/search?q={}&filter=videos",
-]
-INVIDIOUS = [
-    "https://yewtu.be/api/v1/search?q={}&type=video",
-    "https://vid.puffyan.us/api/v1/search?q={}&type=video",
-]
-
-def extract_id(u):
-    if not u: return ""
-    if "v=" in u: return u.split("v=")[-1].split("&")[0]
-    return u.rstrip("/").split("/")[-1]
-
-def buscar_youtube(query, solo_largas=False):
-    q=urllib.parse.quote(query)
-    # 1 - Piped
-    for tmpl in PIPED:
-        try:
-            r=requests.get(tmpl.format(q),timeout=7)
-            if r.status_code!=200: continue
-            items=r.json().get("items",[])[:20]
-            cands=[]
-            for it in items:
-                if it.get("type")!="stream": continue
-                dur=int(it.get("duration") or 0)
-                if solo_largas and dur<3000: continue
-                vid=extract_id(it.get("url",""))
-                if vid: cands.append((vid,it.get("title","Video"),dur))
-            if cands:
-                cands.sort(key=lambda x: x[2], reverse=True)
-                vid,t,dur=cands[0]
-                return vid,t,f"NEON {dur//60} min"
-        except: continue
-    # 2 - Invidious fallback
-    for tmpl in INVIDIOUS:
-        try:
-            r=requests.get(tmpl.format(q),timeout=7)
-            if r.status_code!=200: continue
-            items=r.json()
-            if not isinstance(items,list): continue
-            cands=[]
-            for it in items[:20]:
-                dur=int(it.get("lengthSeconds") or 0)
-                if solo_largas and dur<3000: continue
-                vid=it.get("videoId")
-                if vid: cands.append((vid,it.get("title","Video"),dur))
-            if cands:
-                cands.sort(key=lambda x: x[2], reverse=True)
-                vid,t,dur=cands[0]
-                return vid,t,f"NEON {dur//60} min (Invidious)"
-        except: continue
-    return None,None,None
-
-def ia_mejorada(prompt, mem):
-    sys_p=f"Sos Nova Neon, creada por Yamil. Hablas rioplatense. Perfil:{mem.get('perfil',{})} Notas:{mem.get('notas',[])}"
-    msgs=[{"role":"system","content":sys_p}]
-    for turno in mem.get("historial",[])[-8:]: msgs.append({"role": turno["role"], "content": turno["content"]})
-    msgs.append({"role":"user","content":prompt})
-    try:
-        r=requests.post("https://text.pollinations.ai/openai",json={"model":"openai","messages":msgs},timeout=15)
-        if r.status_code==200:
-            ch=r.json().get("choices") or []
-            if ch: return ch[0]["message"]["content"]
-    except: pass
-    return None
-
-@app.route("/")
-def index(): return HTML_PAGE
-@app.route("/memoria/reset", methods=["POST"])
-def reset_memoria():
-    guardar_memoria({"perfil":{"creador":"Yamil"},"notas":[],"historial":[]})
-    return jsonify({"ok":True})
-
-@app.route("/chat", methods=["POST"])
-def chat_api():
-    body=request.get_json(silent=True) or {}
-    msg=(body.get("message") or "").strip()
-    lower=msg.lower()
-    if not msg: return jsonify({"reply":"Escribí algo"})
-    mem=cargar_memoria()
-
-    # Bloqueo de envio automatico a numeros - seguridad
-    if "mandar un mensaje a este numero" in lower or "enviar mensaje a" in lower:
-        return jsonify({"reply":"No puedo enviar mensajes automáticamente a números, eso es spam y WhatsApp me banea. Pero te armo el mensaje para que vos lo mandes con un toque en el botón verde de WhatsApp que aparece en los videos."})
-
-    if any(w in lower for w in ["video","peli","pelicula","superman","god of war","vengadores","serie","capitulo"]):
-        solo_largas=any(w in lower for w in ["2 horas","larga","completa","pelicula"])
-        vid,title,source=buscar_youtube(msg,solo_largas=solo_largas)
-        q_enc=urllib.parse.quote(msg)
-        legal=f'<div class="webcard"><a href="https://www.justwatch.com/ar/buscar?q={q_enc}" target="_blank">Ver donde ver legal</a></div>'
-        if vid: return jsonify({"ytId":vid,"reply":title,"source":source,"legalHtml":legal})
-        return jsonify({"reply":f"No encontré en YouTube ahora mismo «{msg}», probá con otro nombre. Por ej: Superman 2025 trailer","legalHtml":legal})
-
-    ai=ia_mejorada(msg,mem)
-    if ai:
-        mem["historial"].append({"role":"user","content":msg})
-        mem["historial"].append({"role":"assistant","content":ai})
-        mem["historial"]=mem["historial"][-20:]
-        guardar_memoria(mem)
-        return jsonify({"reply":ai})
-    return jsonify({"reply":"⚡ Soy Nova Neon"})
-
-if __name__=="__main__":
-    port=int(os.environ.get("PORT",5000))
-    app.run(host="0.0.0.0",port=port,debug=False)
+function enterCine(b
