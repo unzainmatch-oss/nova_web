@@ -29,21 +29,22 @@ body{background:#0f0a1f;color:white;font-family:sans-serif;margin:0}
 .cine-btn{width:200px;padding:10px;border-radius:20px;border:2px solid #00e5ff;font-weight:bold;margin-bottom:10px;display:block;text-align:center;cursor:pointer}
 .cine-btn-blue{background:#00a6ff;color:white;box-shadow:0 0 10px #00e5ff}
 .cine-btn-pink{background:#ff0a5c;color:white;box-shadow:0 0 10px #00e5ff}
-.cine-img-wrap{margin-top:14px;width:100%;max-height:320px;border-radius:16px;overflow:hidden;border:2px solid #00e5ff;box-shadow:0 0 12px #00e5ff}
-.cine-img-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+.cine-box{margin-top:14px;padding:16px;border-radius:16px;background:linear-gradient(135deg,#140c29,#091926);border:2px solid #00e5ff;box-shadow:0 0 12px rgba(0,229,255,0.35)}
+.cine-box-tag{font-size:12px;font-weight:bold;letter-spacing:1px;color:#00e5ff;margin-bottom:6px}
+.cine-box-sub{font-size:14px;color:#e2e8f0}
 .bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:#0f0a1f;border-top:2px solid #7c3aed}
 input[type=text]{flex:1;background:#1e1a36;border:2px solid #7c3aed;border-radius:12px;padding:10px;color:white}
 </style></head><body>
 <div class="header"><b>NOVA V32</b><button style="background:#7c3aed;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
 <div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button></div>
 <div id="chat" class="chat"></div>
-<div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" onclick="closeCine()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="cine-img-wrap"><img src="/static/perro.jpg" alt="Imagen modo cine"></div></div></div>
+<div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" onclick="closeCine()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="cine-box"><div class="cine-box-tag">⚡ MODO CINE ACTIVO</div><div class="cine-box-sub" id="cineSub">Toca la bombilla arriba para volver al chat.</div></div></div></div>
 <div class="bar"><input type="file" id="file" accept="image/*" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#00d0a0;color:black;border-radius:12px;padding:10px 14px;border:none">📷</button><input id="txt" type="text" placeholder="Buscar..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#7c3aed;color:white;border-radius:12px;padding:10px 16px;border:none">></button></div>
 <script>
 let archivoBase64=null, modo='youtube';
 function setTool(t){ modo=t; addMsg('Modo '+t,'bot'); }
 function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; addMsg('Foto cargada','user',null,null,e.target.result); }; r.readAsDataURL(f); }
-function openCine(id,title){ document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
+function openCine(id,title){ document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
 function closeCine(){ document.getElementById('cinemaOverlay').style.display='none'; document.getElementById('cinePlayer').innerHTML=''; document.body.style.overflow='auto'; }
 function addMsg(text,who,videoId=null,videos=null,img=null){
   const d=document.createElement('div'); d.className='msg '+who; const p=document.createElement('div'); p.innerText=text; d.appendChild(p);
