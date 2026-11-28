@@ -1,43 +1,61 @@
 import os
+import io
 import re
 import json
+import base64
+import threading
 import urllib.parse
 import requests
 from flask import Flask, request, jsonify
+from PIL import Image, ImageFilter, ImageEnhance
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+
 MEMORIA_FILE = "nova_memoria.json"
+MEMORIA_LOCK = threading.Lock()
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
+
+ESTILOS_PROMPTS = {
+    "": "high quality detailed scene, clean composition, single image",
+    "neon": "add glowing cyan and magenta neon light outlines around the main subjects, dark moody background, keep original subjects and poses",
+    "epico": "epic dark fantasy cinematic scene, dramatic sunset lighting, glowing crimson and gold rim light, detailed armor and sword",
+    "anime": "high quality Japanese anime illustration style, expressive linework, vivid colors, keep original subjects and poses",
+    "lapiz": "detailed hand-drawn graphite pencil sketch on textured paper, fine shading, keep original subjects and poses",
+    "cyberpunk": "futuristic cyberpunk aesthetic with glowing neon rim lights and dramatic contrast, keep original subjects and poses"
+}
 
 
 def cargar_memoria():
-    if not os.path.exists(MEMORIA_FILE):
-        return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
-    try:
-        with open(MEMORIA_FILE, "r", encoding="utf-8") as f:
-            d = json.load(f)
-            return {
-                "perfil": d.get("perfil", {"creador": "Yamil"}),
-                "notas": d.get("notas", []),
-                "historial": d.get("historial", []),
-            }
-    except Exception:
-        return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
+    with MEMORIA_LOCK:
+        if not os.path.exists(MEMORIA_FILE):
+            return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
+        try:
+            with open(MEMORIA_FILE, "r", encoding="utf-8") as f:
+                d = json.load(f)
+                return {
+                    "perfil": d.get("perfil", {"creador": "Yamil"}),
+                    "notas": d.get("notas", []),
+                    "historial": d.get("historial", []),
+                }
+        except Exception:
+            return {"perfil": {"creador": "Yamil"}, "notas": [], "historial": []}
 
 
 def guardar_memoria(data):
-    tmp = MEMORIA_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, MEMORIA_FILE)
+    with MEMORIA_LOCK:
+        tmp = f"{MEMORIA_FILE}.{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, MEMORIA_FILE)
 
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nova Neon V19</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Nova Neon V20</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
     * { box-sizing: border-box; }
@@ -108,18 +126,47 @@ HTML_PAGE = """<!DOCTYPE html>
       border: 1px solid #8b5cf6;
       box-shadow: 0 0 10px rgba(139, 92, 246, 0.45);
     }
+    .attachBar {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: rgba(18, 18, 38, 0.96);
+      border-top: 1px solid #8b5cf6;
+      flex-wrap: wrap;
+      z-index: 2;
+    }
+    .attachBar.active { display: flex; }
+    .attachBar img {
+      width: 44px;
+      height: 44px;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid #00ffff;
+    }
+    select {
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid #00ffff;
+      background: #1c1c30;
+      color: #fff;
+      font-size: 12px;
+      outline: none;
+    }
     .inputBar {
       display: flex;
-      gap: 8px;
-      padding: 12px;
+      gap: 6px;
+      padding: 10px 12px;
       background: rgba(13, 13, 26, 0.95);
       border-top: 2px solid #00ffff;
       box-shadow: 0 -5px 20px rgba(0, 255, 255, 0.25);
-      z-index: 1;
+      z-index: 2;
+      flex-wrap: wrap;
     }
     input {
       flex: 1;
-      padding: 13px 14px;
+      min-width: 130px;
+      padding: 12px 14px;
       border-radius: 12px;
       border: 2px solid #8b5cf6;
       background: #1c1c30;
@@ -129,7 +176,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
     input:focus { border-color: #00ffff; }
     button {
-      padding: 12px 16px;
+      padding: 11px 14px;
       border-radius: 12px;
       border: 2px solid #8b5cf6;
       background: linear-gradient(135deg, #6d28d9, #4c1d95);
@@ -138,6 +185,12 @@ HTML_PAGE = """<!DOCTYPE html>
       cursor: pointer;
     }
     #mic { background: #1e293b; border-color: #00ffff; }
+    #mic.listening {
+      background: linear-gradient(135deg, #dc2626, #991b1b);
+      border-color: #ff6b6b;
+      box-shadow: 0 0 14px #ef4444;
+    }
+    #btnFoto { background: #1e1b4b; border-color: #00ffff; }
     .yt {
       background: #000;
       border-radius: 12px;
@@ -229,10 +282,18 @@ HTML_PAGE = """<!DOCTYPE html>
     .gen-img {
       width: 100%;
       max-height: 360px;
-      object-fit: cover;
+      object-fit: contain;
+      background: #090916;
       border-radius: 10px;
       margin-top: 8px;
       border: 1px solid #8b5cf6;
+      display: block;
+    }
+    .prev-img {
+      max-width: 200px;
+      border-radius: 10px;
+      border: 1px solid #00ffff;
+      margin-top: 6px;
       display: block;
     }
   </style>
@@ -243,8 +304,25 @@ HTML_PAGE = """<!DOCTYPE html>
     <button onclick="borrar()" style="font-size:11px;padding:6px 10px;">Borrar</button>
   </div>
   <div id="chat"></div>
+
+  <div class="attachBar" id="attachBar">
+    <img id="attachThumb" src="" alt="preview">
+    <span id="attachName" style="font-size:12px;color:#00ffff;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Foto lista</span>
+    <select id="estiloSelect" title="Estilo rápido">
+      <option value="">Estilo: Normal</option>
+      <option value="neon">Neón</option>
+      <option value="epico">Épico / Oscuro</option>
+      <option value="anime">Anime</option>
+      <option value="lapiz">Lápiz</option>
+      <option value="cyberpunk">Cyberpunk</option>
+    </select>
+    <button onclick="limpiarAdjunto()" style="padding:6px 10px;font-size:11px">Quitar</button>
+  </div>
+
   <div class="inputBar">
-    <input id="inp" placeholder="Charlá, pedí un video o generá una imagen..." autocomplete="off">
+    <input type="file" id="fileInput" accept="image/*" style="display:none">
+    <button id="btnFoto" title="Subir foto">📷</button>
+    <input id="inp" placeholder="Charlá, pedí un video, creá o editá una foto..." autocomplete="off">
     <button id="mic" title="Hablar">MIC</button>
     <button id="send">></button>
   </div>
@@ -255,6 +333,7 @@ HTML_PAGE = """<!DOCTYPE html>
     let ytReady = false;
     const ytPlayers = {};
     const chat = document.getElementById('chat');
+    let fotoAdjuntaDataUrl = null;
 
     function onYouTubeIframeAPIReady() {
       ytReady = true;
@@ -278,7 +357,7 @@ HTML_PAGE = """<!DOCTYPE html>
       chat.scrollTop = chat.scrollHeight;
       if (save) {
         hist.push({ t, q, html });
-        localStorage.setItem('nova_hist', JSON.stringify(hist));
+        try { localStorage.setItem('nova_hist', JSON.stringify(hist.slice(-30))); } catch (e) {}
       }
       if (html) {
         d.querySelectorAll('.yt[data-vid]').forEach(box => initPlayerForBox(box));
@@ -343,7 +422,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     function init() {
       if (hist.length === 0) {
-        renderMsg('⚡ Hola, soy Nova Neon. Pedime videos, imágenes o charlemos.', 'nova', false, true);
+        renderMsg('⚡ Hola, soy Nova Neon. Pedime videos, creá imágenes o subí una foto para editar.', 'nova', false, true);
       } else {
         hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
       }
@@ -367,25 +446,106 @@ HTML_PAGE = """<!DOCTYPE html>
       renderMsg(html, 'nova', true, true);
     }
 
-    function showThinking() {
-      return renderMsg('<div class="thinking"><span>⚡ Nova pensando</span><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>', 'nova', true, false);
+    function showThinking(texto = '⚡ Nova pensando') {
+      return renderMsg(`<div class="thinking"><span>${escapeHtml(texto)}</span><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>`, 'nova', true, false);
+    }
+
+    const fileInput = document.getElementById('fileInput');
+    const btnFoto = document.getElementById('btnFoto');
+    const attachBar = document.getElementById('attachBar');
+    const attachThumb = document.getElementById('attachThumb');
+    const attachName = document.getElementById('attachName');
+    const estiloSelect = document.getElementById('estiloSelect');
+
+    btnFoto.addEventListener('click', () => fileInput.click());
+
+    function comprimirImagenFile(file, maxSide = 768, quality = 0.8) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = reject;
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = reject;
+          img.onload = () => {
+            let w = img.width;
+            let h = img.height;
+            if (w > maxSide || h > maxSide) {
+              if (w >= h) {
+                h = Math.round((h * maxSide) / w);
+                w = maxSide;
+              } else {
+                w = Math.round((w * maxSide) / h);
+                h = maxSide;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      attachName.textContent = 'Optimizando foto...';
+      attachBar.classList.add('active');
+      try {
+        fotoAdjuntaDataUrl = await comprimirImagenFile(file, 768, 0.8);
+        attachThumb.src = fotoAdjuntaDataUrl;
+        attachName.textContent = file.name;
+      } catch (e) {
+        limpiarAdjunto();
+        renderMsg('No pude leer esa imagen. Probá con otra foto.', 'nova');
+      }
+    });
+
+    function limpiarAdjunto() {
+      fotoAdjuntaDataUrl = null;
+      fileInput.value = '';
+      estiloSelect.value = '';
+      attachBar.classList.remove('active');
     }
 
     async function enviar() {
       const inp = document.getElementById('inp');
       const txt = inp.value.trim();
-      if (!txt) return;
-      renderMsg(txt, 'user');
+      const imgActual = fotoAdjuntaDataUrl;
+      const estiloActual = estiloSelect.value;
+
+      if (!txt && !imgActual) return;
+
+      const etiquetaEstilo = estiloActual ? ` [Estilo: ${estiloSelect.options[estiloSelect.selectedIndex].text}]` : '';
+      if (imgActual) {
+        const userHtml = `${txt ? escapeHtml(txt) : 'Editar foto'}${escapeHtml(etiquetaEstilo)}<br><img class="prev-img" src="${imgActual}" alt="Foto enviada">`;
+        renderMsg(userHtml, 'user', true, true);
+      } else {
+        renderMsg(`${txt}${escapeHtml(etiquetaEstilo)}`, 'user');
+      }
+
       inp.value = '';
-      const load = showThinking();
+      limpiarAdjunto();
+
+      const load = showThinking(imgActual ? '⚡ Nova editando tu foto' : '⚡ Nova pensando');
       try {
         const r = await fetch('/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: txt })
+          body: JSON.stringify({
+            message: txt || 'Editá esta foto manteniendo el sujeto principal',
+            image: imgActual || null,
+            style: estiloActual || ''
+          })
         });
         const data = await r.json();
         load.remove();
+
         if (data.ytId) playSafe(data.ytId, data.reply, data.source, data.legalHtml);
         else if (data.progHtml) renderMsg((data.reply || '') + data.progHtml, 'nova', true, true);
         else renderMsg(data.reply || 'Sin respuesta.', 'nova');
@@ -400,13 +560,20 @@ HTML_PAGE = """<!DOCTYPE html>
       if (e.key === 'Enter') { e.preventDefault(); enviar(); }
     });
 
-    document.getElementById('mic').addEventListener('click', () => {
+    const micBtn = document.getElementById('mic');
+    micBtn.addEventListener('click', () => {
       const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Rec) { alert('Usá Chrome'); return; }
       const rec = new Rec();
       rec.lang = 'es-AR';
+      micBtn.classList.add('listening');
+      rec.onend = () => micBtn.classList.remove('listening');
+      rec.onerror = () => micBtn.classList.remove('listening');
       rec.start();
-      rec.onresult = ev => { document.getElementById('inp').value = ev.results[0][0].transcript; enviar(); };
+      rec.onresult = ev => {
+        document.getElementById('inp').value = ev.results[0][0].transcript;
+        enviar();
+      };
     });
 
     async function borrar() {
@@ -554,7 +721,86 @@ def buscar_youtube_inteligente(query: str, modo: str = "normal"):
     return None, None, None
 
 
-def generar_imagen_ia(prompt_img: str):
+def limpiar_prompt_escena(texto_es: str) -> str:
+    limpio = re.sub(
+        r"^(crea|creá|crear|genera|generá|generar|haz|haceme|dibuja|dibujá)\s+(una?\s+)?(imagen|video|foto)\s+(de\s+)?",
+        "",
+        texto_es.strip(),
+        flags=re.IGNORECASE,
+    ).strip() or texto_es.strip()
+
+    limpio = re.sub(
+        r"\b(sangre|cuerpos sin vida|cadáveres|cadaveres|muerto|muertos|matanza)\b",
+        "crimson glow and dark battlefield",
+        limpio,
+        flags=re.IGNORECASE,
+    )
+    return limpio
+
+
+def editar_foto_pillow(image_data_url: str, estilo_key: str = "neon") -> str:
+    _, b64_data = image_data_url.split(",", 1)
+    img = Image.open(io.BytesIO(base64.b64decode(b64_data))).convert("RGB")
+
+    if estilo_key == "lapiz":
+        gris = img.convert("L").filter(ImageFilter.CONTOUR)
+        out_io = io.BytesIO()
+        gris.convert("RGB").save(out_io, format="JPEG", quality=88)
+        return "data:image/jpeg;base64," + base64.b64encode(out_io.getvalue()).decode("utf-8")
+
+    bordes = img.filter(ImageFilter.FIND_EDGES)
+    bordes = ImageEnhance.Brightness(bordes).enhance(2.2)
+    bordes = ImageEnhance.Contrast(bordes).enhance(1.8)
+    bordes_brillo = bordes.filter(ImageFilter.GaussianBlur(radius=3))
+
+    r, g, b = bordes_brillo.split()
+    if estilo_key == "cyberpunk":
+        neon_layer = Image.merge("RGB", (b.point(lambda x: min(255, int(x * 1.3))), r.point(lambda x: min(255, int(x * 0.6))), b))
+    else:
+        neon_layer = Image.merge("RGB", (r.point(lambda x: min(255, int(x * 1.2))), g, b.point(lambda x: min(255, int(x * 1.4)))))
+
+    base_ajustada = ImageEnhance.Brightness(img).enhance(0.78 if estilo_key != "anime" else 1.05)
+    base_ajustada = ImageEnhance.Contrast(base_ajustada).enhance(1.25)
+    resultado = Image.blend(base_ajustada, neon_layer, alpha=0.45)
+    resultado = ImageEnhance.Color(resultado).enhance(1.45 if estilo_key == "anime" else 1.2)
+
+    out_io = io.BytesIO()
+    resultado.save(out_io, format="JPEG", quality=88)
+    return "data:image/jpeg;base64," + base64.b64encode(out_io.getvalue()).decode("utf-8")
+
+
+def editar_foto_ia(image_data_url: str, instruccion_es: str, estilo_key: str = "") -> tuple[str, str]:
+    estilo_desc = ESTILOS_PROMPTS.get(estilo_key, ESTILOS_PROMPTS[""])
+    prompt_edit = f"{limpiar_prompt_escena(instruccion_es)}. {estilo_desc}".strip()
+
+    if OPENAI_API_KEY:
+        try:
+            _, b64_data = image_data_url.split(",", 1)
+            raw_bytes = base64.b64decode(b64_data)
+            resp = requests.post(
+                "https://api.openai.com/v1/images/edits",
+                headers={"Authorization": f"Bearer {OPENAI_API_KEY}"},
+                files={"image": ("foto.jpg", io.BytesIO(raw_bytes), "image/jpeg")},
+                data={"model": "gpt-image-1", "prompt": prompt_edit, "size": "1024x1024"},
+                timeout=45,
+            )
+            if resp.status_code == 200:
+                data = resp.json().get("data") or []
+                if data:
+                    if data[0].get("b64_json"):
+                        return f"data:image/png;base64,{data[0]['b64_json']}", "OpenAI Edit"
+                    if data[0].get("url"):
+                        return data[0]["url"], "OpenAI Edit"
+        except Exception:
+            pass
+
+    return editar_foto_pillow(image_data_url, estilo_key or "neon"), f"Nova Local ({(estilo_key or 'neón').upper()})"
+
+
+def generar_imagen_ia(prompt_img: str, estilo_key: str = "") -> tuple[str, str]:
+    estilo_desc = ESTILOS_PROMPTS.get(estilo_key, ESTILOS_PROMPTS[""])
+    prompt_final = f"{limpiar_prompt_escena(prompt_img)}. {estilo_desc}".strip()
+
     if OPENAI_API_KEY:
         try:
             resp = requests.post(
@@ -565,7 +811,7 @@ def generar_imagen_ia(prompt_img: str):
                 },
                 json={
                     "model": "gpt-image-1",
-                    "prompt": prompt_img,
+                    "prompt": prompt_final,
                     "size": "1024x1024",
                 },
                 timeout=45,
@@ -574,15 +820,14 @@ def generar_imagen_ia(prompt_img: str):
                 data = resp.json().get("data") or []
                 if data:
                     if data[0].get("url"):
-                        return data[0]["url"]
+                        return data[0]["url"], "OpenAI Studio"
                     if data[0].get("b64_json"):
-                        return f"data:image/png;base64,{data[0]['b64_json']}"
+                        return f"data:image/png;base64,{data[0]['b64_json']}", "OpenAI Studio"
         except Exception:
             pass
 
-    # Respaldo sin clave vía Pollinations
-    encoded = urllib.parse.quote(prompt_img)
-    return f"https://image.pollinations.ai/prompt/{encoded}?nologo=true"
+    encoded = urllib.parse.quote(prompt_final)
+    return f"https://image.pollinations.ai/prompt/{encoded}?nologo=true", "Pollinations"
 
 
 def ia_mejorada(prompt: str, mem: dict):
@@ -648,6 +893,17 @@ def ia_mejorada(prompt: str, mem: dict):
     return f"Todo bien por acá, {nombre}. El servicio tardó un poco en responder ahora mismo; volvé a mandarme el mensaje y lo charlamos."
 
 
+def es_pedido_de_creacion(texto: str) -> bool:
+    if re.match(r"^\s*(crea|creá|crear|genera|generá|generar|haz|haceme|dibuja|dibujá)\b", texto):
+        return True
+    claves = [
+        "generar imagen", "genera una imagen", "generá una imagen",
+        "crea una imagen", "creá una imagen", "crear imagen",
+        "dibuja ", "dibujá ", "dibujar "
+    ]
+    return any(k in texto for k in claves)
+
+
 @app.route("/")
 def index():
     return HTML_PAGE
@@ -663,8 +919,11 @@ def reset_memoria():
 def chat_api():
     body = request.get_json(silent=True) or {}
     msg = (body.get("message") or "").strip()
+    img_data_url = body.get("image")
+    estilo_key = (body.get("style") or "").strip().lower()
     lower = msg.lower()
-    if not msg:
+
+    if not msg and not img_data_url:
         return jsonify({"reply": "Decime algo y arranquemos."})
 
     mem = cargar_memoria()
@@ -684,15 +943,27 @@ def chat_api():
                 guardar_memoria(mem)
             return jsonify({"reply": f"Listo, lo guardé en mi memoria: «{nota}»."})
 
-    if any(w in lower for w in ["generar imagen", "genera una imagen", "generá una imagen", "crea una imagen", "creá una imagen", "dibuja ", "dibujá ", "dibujar "]):
-        img_url = generar_imagen_ia(msg)
+    if img_data_url and img_data_url.startswith("data:image/"):
+        img_url, motor = editar_foto_ia(img_data_url, msg or "Editá esta foto", estilo_key)
+        url_segura = img_url.replace('"', "&quot;")
+        motor_seguro = motor.replace("<", "&lt;").replace(">", "&gt;")
+        html_img = (
+            f'<div class="webcard">🎨 <b>Foto editada ({motor_seguro})</b><br>'
+            f'<img src="{url_segura}" alt="Foto editada" class="gen-img"></div>'
+        )
+        return jsonify({"reply": "Acá tenés tu foto editada:", "progHtml": html_img})
+
+    if es_pedido_de_creacion(lower):
+        img_url, motor = generar_imagen_ia(msg, estilo_key)
         if img_url:
             url_segura = img_url.replace('"', "&quot;")
+            motor_seguro = motor.replace("<", "&lt;").replace(">", "&gt;")
+            extra_txt = " (Nova genera imágenes; acá tenés la escena)" if "video" in lower else ""
             html_img = (
-                f'<div class="webcard">🖼️ <b>Imagen generada</b><br>'
+                f'<div class="webcard">🖼️ <b>Imagen generada ({motor_seguro})</b><br>'
                 f'<img src="{url_segura}" alt="Imagen generada" class="gen-img"></div>'
             )
-            return jsonify({"reply": "Acá tenés la imagen:", "progHtml": html_img})
+            return jsonify({"reply": f"Acá tenés la imagen{extra_txt}:", "progHtml": html_img})
         return jsonify({"reply": "No pude generar la imagen en este momento."})
 
     if any(
