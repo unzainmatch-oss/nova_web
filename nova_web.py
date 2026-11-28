@@ -206,3 +206,307 @@ HTML_PAGE = """<!DOCTYPE html>
     }
   </style>
 </head>
+<body>
+  <div class="header">
+    <b>NOVA NEON V16</b>
+    <button onclick="borrar()" style="font-size:11px;padding:6px 10px;">Borrar</button>
+  </div>
+  <div id="chat"></div>
+  <div class="inputBar">
+    <input id="inp" placeholder="Escribí o decí 'recordá que...'..." autocomplete="off">
+    <button id="mic" title="Hablar">MIC</button>
+    <button id="send">></button>
+  </div>
+
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script>
+    let hist = JSON.parse(localStorage.getItem('nova_hist') || '[]');
+    let ytReady = false;
+    const ytPlayers = {};
+    const chat = document.getElementById('chat');
+
+    function onYouTubeIframeAPIReady() {
+      ytReady = true;
+      document.querySelectorAll('.yt[data-vid]').forEach(box => initPlayerForBox(box));
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderMsg(t, q, html = false, save = true) {
+      const d = document.createElement('div');
+      d.className = 'msg ' + q;
+      if (html) d.innerHTML = t;
+      else d.textContent = t;
+      chat.appendChild(d);
+      chat.scrollTop = chat.scrollHeight;
+      if (save) {
+        hist.push({ t, q, html });
+        localStorage.setItem('nova_hist', JSON.stringify(hist));
+      }
+      if (html) {
+        d.querySelectorAll('.yt[data-vid]').forEach(box => initPlayerForBox(box));
+      }
+      return d;
+    }
+
+    function initPlayerForBox(box) {
+      if (!ytReady || box.dataset.initialized === '1') return;
+      const vid = box.dataset.vid;
+      const slot = box.querySelector('.yt-frame-slot');
+      if (!vid || !slot) return;
+      box.dataset.initialized = '1';
+      const playerId = 'player-' + box.id;
+      slot.id = playerId;
+      ytPlayers[box.id] = new YT.Player(playerId, {
+        videoId: vid,
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1 },
+        events: {
+          onStateChange: (event) => {
+            if (event.data === YT.PlayerState.PLAYING) box.classList.add('is-playing');
+            else if (event.data === YT.PlayerState.PAUSED || event.data === YT.PlayerState.ENDED) {
+              box.classList.remove('is-playing');
+            }
+          }
+        }
+      });
+    }
+
+    function enterCine(bid) {
+      const box = document.getElementById(bid);
+      if (!box) return;
+      const bulb = box.querySelector('.cinema-bulb');
+      if (bulb) bulb.classList.remove('bulb-on');
+      box.classList.add('cine');
+      const player = ytPlayers[bid];
+      if (player && typeof player.getPlayerState === 'function') {
+        if (player.getPlayerState() === YT.PlayerState.PLAYING) box.classList.add('is-playing');
+        else box.classList.remove('is-playing');
+      }
+    }
+
+    function prenderFocoYSalirCine(bid) {
+      const box = document.getElementById(bid);
+      if (!box) return;
+      const bulb = box.querySelector('.cinema-bulb');
+      if (bulb) bulb.classList.add('bulb-on');
+      setTimeout(() => {
+        box.classList.remove('cine');
+        if (bulb) bulb.classList.remove('bulb-on');
+      }, 320);
+    }
+
+    function init() {
+      if (hist.length === 0) {
+        renderMsg('⚡ Hola, soy Nova Neon V16 con memoria persistente en servidor.', 'nova', false, true);
+      } else {
+        hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
+      }
+    }
+
+    function playSafe(id, title, source) {
+      const bid = 'yt-' + id + '-' + Date.now();
+      const bulbSvg = '<svg viewBox="0 0 24 24"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>';
+      const html = `
+        <div><span class="safe">✓ ${escapeHtml(source || 'YouTube')}</span><br>${escapeHtml(title || 'Video')}</div>
+        <div class="yt" id="${bid}" data-vid="${escapeHtml(id)}">
+          <button class="cinema-bulb" onclick="prenderFocoYSalirCine('${bid}')">${bulbSvg}</button>
+          <div class="yt-frame-slot"></div>
+          <div class="ctrl">
+            <button onclick="enterCine('${bid}')">Cine</button>
+            <button onclick="document.getElementById('${bid}').querySelector('iframe')?.requestFullscreen()">Full</button>
+            <button onclick="document.getElementById('${bid}').remove()">X</button>
+          </div>
+        </div>`;
+      renderMsg(html, 'nova', true, true);
+    }
+
+    function showThinking() {
+      return renderMsg('<div class="thinking"><span>⚡ Nova pensando</span><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>', 'nova', true, false);
+    }
+
+    async function enviar() {
+      const inp = document.getElementById('inp');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      renderMsg(txt, 'user');
+      inp.value = '';
+      const load = showThinking();
+      try {
+        const r = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: txt })
+        });
+        const data = await r.json();
+        load.remove();
+        if (data.ytId) playSafe(data.ytId, data.reply, data.source);
+        else renderMsg(data.reply || 'Sin respuesta.', 'nova');
+      } catch (e) {
+        load.remove();
+        renderMsg('Error de red al conectar con Nova.', 'nova');
+      }
+    }
+
+    document.getElementById('send').addEventListener('click', enviar);
+    document.getElementById('inp').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); enviar(); }
+    });
+
+    document.getElementById('mic').addEventListener('click', () => {
+      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Rec) { alert('Usá Google Chrome para dictado por voz.'); return; }
+      const rec = new Rec();
+      rec.lang = 'es-AR';
+      rec.start();
+      rec.onresult = ev => { document.getElementById('inp').value = ev.results[0][0].transcript; enviar(); };
+    });
+
+    async function borrar() {
+      if (confirm('¿Borrar chat y memoria del servidor?')) {
+        localStorage.removeItem('nova_hist');
+        hist = [];
+        chat.innerHTML = '';
+        await fetch('/memoria/reset', { method: 'POST' });
+        renderMsg('⚡ Memoria y chat reiniciados.', 'nova');
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
+"""
+
+PIPED_SERVERS = [
+    "https://pipedapi.kavin.rocks/search?q={}&filter=videos",
+    "https://pipedapi.adminforge.de/search?q={}&filter=videos",
+    "https://api.piped.private.coffee/search?q={}&filter=videos",
+]
+
+
+def extract_video_id(raw_url: str) -> str:
+    if not raw_url:
+        return ""
+    if "v=" in raw_url:
+        return raw_url.split("v=")[-1].split("&")[0]
+    return raw_url.rstrip("/").split("/")[-1]
+
+
+def buscar_youtube_largo(query: str, solo_largas: bool = False):
+    for template in PIPED_SERVERS:
+        try:
+            url = template.format(urllib.parse.quote(query))
+            resp = requests.get(url, timeout=8)
+            if resp.status_code != 200:
+                continue
+            items = resp.json().get("items", [])[:25]
+            candidates = []
+            for item in items:
+                if item.get("type") != "stream":
+                    continue
+                dur = int(item.get("duration") or 0)
+                if solo_largas and dur < 3000:
+                    continue
+                vid = extract_video_id(item.get("url", ""))
+                if vid:
+                    candidates.append((vid, item.get("title", "Video"), dur))
+            if candidates:
+                candidates.sort(key=lambda x: x[2], reverse=True)
+                best_id, best_title, best_dur = candidates[0]
+                return best_id, best_title, f"NEON {best_dur // 60} min"
+        except requests.RequestException:
+            continue
+    return None, None, None
+
+
+def ia_mejorada(prompt: str, mem: dict):
+    system_prompt = (
+        "Sos Nova Neon, asistente creada por Yamil. "
+        f"Perfil guardado: {mem.get('perfil', {})}. "
+        f"Notas recordadas: {mem.get('notas', [])}. "
+        "Respondé claro, directo y en español argentino."
+    )
+    mensajes = [{"role": "system", "content": system_prompt}]
+    for turno in mem.get("historial", [])[-8:]:
+        mensajes.append({"role": turno["role"], "content": turno["content"]})
+    mensajes.append({"role": "user", "content": prompt})
+
+    try:
+        resp = requests.post(
+            "https://text.pollinations.ai/openai",
+            json={"model": "openai", "messages": mensajes},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            choices = resp.json().get("choices") or []
+            if choices:
+                return choices[0]["message"]["content"]
+    except requests.RequestException:
+        pass
+    return None
+
+
+@app.route("/")
+def index():
+    return HTML_PAGE
+
+
+@app.route("/memoria/reset", methods=["POST"])
+def reset_memoria():
+    guardar_memoria({"perfil": {}, "notas": [], "historial": []})
+    return jsonify({"ok": True})
+
+
+@app.route("/chat", methods=["POST"])
+def chat_api():
+    body = request.get_json(silent=True) or {}
+    msg = (body.get("message") or "").strip()
+    lower = msg.lower()
+    if not msg:
+        return jsonify({"reply": "Escribí algo para ayudarte."})
+
+    mem = cargar_memoria()
+
+    if lower.startswith("me llamo "):
+        nombre = msg[9:].strip()
+        mem["perfil"]["nombre"] = nombre
+        guardar_memoria(mem)
+        return jsonify({"reply": f"¡Listo, {nombre}! Ya lo guardé en el servidor."})
+
+    for prefijo in ["recorda que ", "recordá que ", "acordate que ", "guarda que ", "guardá que "]:
+        if lower.startswith(prefijo):
+            nota = msg[len(prefijo):].strip()
+            if nota and nota not in mem["notas"]:
+                mem["notas"].append(nota)
+                mem["notas"] = mem["notas"][-30:]
+                guardar_memoria(mem)
+            return jsonify({"reply": f"Anotado en mi memoria permanente: «{nota}»."})
+
+    if any(w in lower for w in ["video", "peli", "pelicula", "película", "poner ", "reproducir", "youtube"]):
+        solo_largas = any(w in lower for w in ["2 horas", "dos horas", "larga", "largas", "pelicula", "película"])
+        vid, title, source = buscar_youtube_largo(msg, solo_largas=solo_largas)
+        if vid:
+            return jsonify({"ytId": vid, "reply": title, "source": source})
+        return jsonify({"reply": "No encontré un video disponible ahora mismo."})
+
+    ai_reply = ia_mejorada(msg, mem)
+    if ai_reply:
+        mem["historial"].append({"role": "user", "content": msg})
+        mem["historial"].append({"role": "assistant", "content": ai_reply})
+        mem["historial"] = mem["historial"][-20:]
+        guardar_memoria(mem)
+        return jsonify({"reply": ai_reply})
+
+    return jsonify({"reply": "Tuve un problema para responder ahora. Probá de nuevo."})
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port, debug=False)
