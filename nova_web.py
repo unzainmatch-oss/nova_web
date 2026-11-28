@@ -36,7 +36,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nova Neon V16</title>
+  <title>Nova Neon V16.1</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
     * { box-sizing: border-box; }
@@ -181,8 +181,17 @@ HTML_PAGE = """<!DOCTYPE html>
       box-shadow: 0 4px 15px rgba(0, 0, 0, 0.8);
       transition: opacity 0.35s ease, transform 0.25s ease, background 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
     }
-    .cine .cinema-bulb { display: flex; }
-    .cine.is-playing .cinema-bulb { opacity: 0; pointer-events: none; transform: scale(0.85); }
+    .cine .cinema-bulb {
+      display: flex !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
+    }
+    .cine.is-playing .cinema-bulb {
+      display: none !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transform: scale(0.85);
+    }
     .cinema-bulb svg { width: 26px; height: 26px; fill: currentColor; }
     .cinema-bulb.bulb-on {
       background: radial-gradient(circle, #fef08a 0%, #f59e0b 85%);
@@ -208,7 +217,7 @@ HTML_PAGE = """<!DOCTYPE html>
 </head>
 <body>
   <div class="header">
-    <b>NOVA NEON V16</b>
+    <b>NOVA NEON V16.1</b>
     <button onclick="borrar()" style="font-size:11px;padding:6px 10px;">Borrar</button>
   </div>
   <div id="chat"></div>
@@ -269,8 +278,14 @@ HTML_PAGE = """<!DOCTYPE html>
         playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1 },
         events: {
           onStateChange: (event) => {
-            if (event.data === YT.PlayerState.PLAYING) box.classList.add('is-playing');
-            else if (event.data === YT.PlayerState.PAUSED || event.data === YT.PlayerState.ENDED) {
+            if (event.data === YT.PlayerState.PLAYING) {
+              box.classList.add('is-playing');
+            } else if (
+              event.data === YT.PlayerState.PAUSED ||
+              event.data === YT.PlayerState.ENDED ||
+              event.data === YT.PlayerState.UNSTARTED ||
+              event.data === YT.PlayerState.CUED
+            ) {
               box.classList.remove('is-playing');
             }
           }
@@ -283,6 +298,7 @@ HTML_PAGE = """<!DOCTYPE html>
       if (!box) return;
       const bulb = box.querySelector('.cinema-bulb');
       if (bulb) bulb.classList.remove('bulb-on');
+      box.classList.remove('is-playing');
       box.classList.add('cine');
       const player = ytPlayers[bid];
       if (player && typeof player.getPlayerState === 'function') {
@@ -298,13 +314,14 @@ HTML_PAGE = """<!DOCTYPE html>
       if (bulb) bulb.classList.add('bulb-on');
       setTimeout(() => {
         box.classList.remove('cine');
+        box.classList.remove('is-playing');
         if (bulb) bulb.classList.remove('bulb-on');
       }, 320);
     }
 
     function init() {
       if (hist.length === 0) {
-        renderMsg('⚡ Hola, soy Nova Neon V16 con memoria persistente en servidor.', 'nova', false, true);
+        renderMsg('⚡ Hola, soy Nova Neon V16.1 con memoria persistente en servidor.', 'nova', false, true);
       } else {
         hist.forEach(x => renderMsg(x.t, x.q, x.html, false));
       }
