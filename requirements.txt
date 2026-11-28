@@ -1,4 +1,4 @@
-flask
+Flask
 requests
+Pillow
 gunicorn
-Pillow>=10.4.0
