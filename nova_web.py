@@ -280,43 +280,40 @@ def _normalizar_script_pegado(raw):
     txt = re.sub(r"\s*```$", "", txt)
     txt = txt.strip()
 
-    # Si ya compila tal como está, devolverlo directo
     try:
         ast.parse(txt, mode="exec")
         return txt
     except SyntaxError:
         pass
 
-    # Si vino pegado en una sola línea (sin saltos de línea), separar sentencias clave
-    if "\n" not in txt:
-        separado = re.sub(
-            r"\s+(?=(?:from\s+\S+\s+import\s+|import\s+|def\s+|class\s+|for\s+|while\s+|if\s+|elif\s+|else:|try:|except\b|finally:|return\b|print\s*\(|[a-zA-Z_][a-zA-Z0-9_]*\s*=))",
-            "\n",
-            txt
-        )
-        # Reconstruir bloques indentados simples tras ':' en una línea
-        lineas_out = []
-        nivel_indent = 0
-        for ln in separado.splitlines():
-            s = ln.strip()
-            if not s:
-                continue
-            if s.startswith(("elif ", "else:", "except", "finally:")):
-                nivel_indent = max(0, nivel_indent - 1)
-            lineas_out.append(("    " * nivel_indent) + s)
-            if s.endswith(":"):
-                nivel_indent += 1
-            elif not s.startswith(("from ", "import ")) and "=" not in s and not s.startswith("print(") and nivel_indent > 0:
-                # Si la expresión cerró un bloque corto de una línea, mantener indentación solo si parece cuerpo
-                pass
-        candidato = "\n".join(lineas_out)
-        try:
-            ast.parse(candidato, mode="exec")
-            return candidato
-        except SyntaxError:
-            return candidato
+    # Convertir ';' fuera de cadenas simples en saltos de línea
+    partes_semi = re.split(r";(?=(?:[^\"']*[\"'][^\"']*[\"'])*[^\"']*$)", txt)
+    expandido = "\n".join(p.strip() for p in partes_semi if p.strip())
 
-    return txt
+    try:
+        ast.parse(expandido, mode="exec")
+        return expandido
+    except SyntaxError:
+        pass
+
+    separado = re.sub(
+        r"\s+(?=(?:from\s+\S+\s+import\s+|import\s+|def\s+|class\s+|for\s+|while\s+|if\s+|elif\s+|else:|try:|except\b|finally:|return\b|print\s*\(|[a-zA-Z_][a-zA-Z0-9_]*\s*=))",
+        "\n",
+        expandido
+    )
+    lineas_out = []
+    nivel_indent = 0
+    for ln in separado.splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        if s.startswith(("elif ", "else:", "except", "finally:")):
+            nivel_indent = max(0, nivel_indent - 1)
+        lineas_out.append(("    " * nivel_indent) + s)
+        if s.endswith(":"):
+            nivel_indent += 1
+    candidato = "\n".join(lineas_out)
+    return candidato
 
 def _extraer_script_python(prompt_usuario):
     m_code = re.search(r"```(?:python|py)?\s*(.*?)```", prompt_usuario, flags=re.DOTALL | re.IGNORECASE)
@@ -324,14 +321,30 @@ def _extraer_script_python(prompt_usuario):
         return _normalizar_script_pegado(m_code.group(1))
 
     tl = prompt_usuario.lower()
-    if any(k in tl for k in ("ejecuta este script", "ejecutar este script", "corre este script", "correr este script", "prueba este código", "probar este código", "prueba este codigo", "probar este codigo", "ejecuta python", "script python")):
-        if ":" in prompt_usuario:
-            tras_dos_puntos = prompt_usuario.split(":", 1)[1].strip()
+    tiene_gatillo = any(
+        k in tl for k in (
+            "ejecuta este script", "ejecutar este script", "corre este script",
+            "correr este script", "prueba este código", "probar este código",
+            "prueba este codigo", "probar este codigo", "ejecuta python",
+            "script python", "ejecuta ", "corre ", "prueba "
+        )
+    )
+    tiene_sintaxis_py = bool(re.search(r"\b(?:import|from|def|class|for|while|print)\b", prompt_usuario))
+
+    if tiene_gatillo and tiene_sintaxis_py:
+        m_pref = re.match(
+            r"^(?:puedes\s+|podés\s+|por\s+favor\s+)*(?:ejecuta(?:r)?|corre(?:r)?|prueba(?:r)?|probar)\s+(?:este\s+(?:script|código|codigo)\s*:?\s*|python\s*:?\s*)?",
+            prompt_usuario,
+            flags=re.IGNORECASE
+        )
+        cuerpo = prompt_usuario[m_pref.end():].strip() if m_pref else prompt_usuario.strip()
+        if ":" in cuerpo and not re.search(r"(?:print|for|if|while|def|class)\s*\(", cuerpo.split(":", 1)[0]):
+            tras_dos_puntos = cuerpo.split(":", 1)[1].strip()
             if tras_dos_puntos:
                 return _normalizar_script_pegado(tras_dos_puntos)
-        lineas = prompt_usuario.splitlines()
-        if len(lineas) > 1:
-            return _normalizar_script_pegado("\n".join(lineas[1:]))
+        if cuerpo:
+            return _normalizar_script_pegado(cuerpo)
+
     return None
 
 def ejecutar_script_libre(prompt_usuario, timeout_seg=2.0, max_salida=2500):
@@ -517,15 +530,15 @@ function limpiarTexto(t){
 }
 function setTool(t){ modo=t; localStorage.setItem('novamodo',t); addMsg('Modo '+t,'bot',null,null,null,null,false); }
 function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; addMsg('Foto cargada','user',null,null,e.target.result); }; r.readAsDataURL(f); }
-function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
+function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="[https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0](https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0)" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
 function prenderYSalir(){ document.getElementById('bulbBtn').classList.add('encendido'); setTimeout(closeCine, 220); }
 function closeCine(){ document.getElementById('cinemaOverlay').style.display='none'; document.getElementById('cinePlayer').innerHTML=''; document.body.style.overflow='auto'; }
 function addMsg(text,who,videoId=null,videos=null,img=null,ts=null,persistir=true){
   ts=ts||Date.now();
   const textoLimpio=limpiarTexto(text);
   const d=document.createElement('div'); d.className='msg '+who; const p=document.createElement('div'); p.innerText=textoLimpio; d.appendChild(p);
-  if(videoId){ const w=document.createElement('div'); w.className='video-wrap'; w.innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0"></iframe>'; d.appendChild(w); const a=document.createElement('div'); a.style.display='flex'; a.style.gap='8px'; a.style.marginTop='8px'; a.innerHTML='<button class="mini-btn" onclick="openCine(\\''+videoId+'\\',\\''+textoLimpio.replace(/'/g,'')+'\\')">🎬 CINE</button><button class="mini-btn" onclick="this.closest(\\'.msg\\').querySelector(\\'.video-wrap\\').requestFullscreen()">⛶ LLENO</button>'; d.appendChild(a); }
-  if(videos){ videos.forEach(v=>{ const c=document.createElement('div'); c.className='netflix-card'; c.innerHTML='<img src="https://img.youtube.com/vi/'+v.id+'/hqdefault.jpg"><div class="netflix-overlay"></div><div class="netflix-play">▶</div>'; c.onclick=()=>openCine(v.id, v.title); d.appendChild(c); }); }
+  if(videoId){ const w=document.createElement('div'); w.className='video-wrap'; w.innerHTML='<iframe src="[https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0](https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0)"></iframe>'; d.appendChild(w); const a=document.createElement('div'); a.style.display='flex'; a.style.gap='8px'; a.style.marginTop='8px'; a.innerHTML='<button class="mini-btn" onclick="openCine(\\''+videoId+'\\',\\''+textoLimpio.replace(/'/g,'')+'\\')">🎬 CINE</button><button class="mini-btn" onclick="this.closest(\\'.msg\\').querySelector(\\'.video-wrap\\').requestFullscreen()">⛶ LLENO</button>'; d.appendChild(a); }
+  if(videos){ videos.forEach(v=>{ const c=document.createElement('div'); c.className='netflix-card'; c.innerHTML='<img src="[https://img.youtube.com/vi/'+v.id+'/hqdefault.jpg](https://img.youtube.com/vi/'+v.id+'/hqdefault.jpg)"><div class="netflix-overlay"></div><div class="netflix-play">▶</div>'; c.onclick=()=>openCine(v.id, v.title); d.appendChild(c); }); }
   if(img){ const im=document.createElement('img'); im.src=img; im.style.width='100%'; im.style.borderRadius='12px'; im.style.marginTop='8px'; d.appendChild(im); }
   const hh=document.createElement('div'); hh.className='time'; hh.innerText=hora(ts); d.appendChild(hh);
   document.getElementById('chat').appendChild(d); window.scrollTo(0,document.body.scrollHeight);
@@ -570,7 +583,7 @@ window.onload=()=>{
 
 def buscar_youtube(q):
     try:
-        url=f"https://www.youtube.com/results?search_query={requests.utils.quote(q)}"
+        url=f"[https://www.youtube.com/results?search_query=](https://www.youtube.com/results?search_query=){requests.utils.quote(q)}"
         r=requests.get(url, timeout=10, headers={"User-Agent":"Mozilla/5.0"})
         ids=re.findall(r'"videoId":"([A-Za-z0-9_-]{11})"', r.text)
         uniq=[]; s=set()
@@ -585,7 +598,7 @@ def buscar_youtube(q):
 def generar_imagen_vikingo(p):
     prompt_img = (p or "vikingo").strip() or "vikingo"
     try:
-        url = f"https://image.pollinations.ai/prompt/{requests.utils.quote(prompt_img+', viking cinematic')}?width=768&height=1024&seed={random.randint(1,9999999)}&model=flux&nologo=true"
+        url = f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){requests.utils.quote(prompt_img+', viking cinematic')}?width=768&height=1024&seed={random.randint(1,9999999)}&model=flux&nologo=true"
         r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
         if r.status_code == 200 and len(r.content) > 5000:
             b64 = f"data:image/jpeg;base64,{base64.b64encode(r.content).decode()}"
@@ -670,7 +683,7 @@ def _resolver_ubicacion(texto):
         if candidato and candidato not in ("el clima", "clima", "hoy", "ahora", "mi ciudad", "aca", "acá", "aquí", "aqui"):
             try:
                 g = requests.get(
-                    f"https://geocoding-api.open-meteo.com/v1/search?name={requests.utils.quote(candidato)}&count=1&language=es",
+                    f"[https://geocoding-api.open-meteo.com/v1/search?name=](https://geocoding-api.open-meteo.com/v1/search?name=){requests.utils.quote(candidato)}&count=1&language=es",
                     timeout=6,
                     headers={"User-Agent": "Mozilla/5.0 (compatible; NovaV32/1.0)"}
                 )
@@ -688,7 +701,7 @@ def _resolver_ubicacion(texto):
 def _clima_respaldo_wttr(lugar):
     try:
         ciudad = lugar.split(",")[0].strip()
-        url = f"https://wttr.in/{requests.utils.quote(ciudad)}?format=j1"
+        url = f"[https://wttr.in/](https://wttr.in/){requests.utils.quote(ciudad)}?format=j1"
         r = requests.get(url, timeout=8, headers={"User-Agent": "Mozilla/5.0 (compatible; NovaV32/1.0)"})
         r.raise_for_status()
         cur = ((r.json() or {}).get("current_condition") or [{}])[0]
@@ -733,7 +746,7 @@ def obtener_clima(prompt_usuario, history=None):
 
     try:
         url = (
-            f"https://api.open-meteo.com/v1/forecast"
+            f"[https://api.open-meteo.com/v1/forecast](https://api.open-meteo.com/v1/forecast)"
             f"?latitude={lat}&longitude={lon}"
             f"&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
             f"&timezone=auto"
@@ -792,7 +805,7 @@ def obtener_wikipedia(prompt_usuario):
     try:
         titulo_buscado = tema
         buscar = requests.get(
-            f"https://es.wikipedia.org/w/api.php?action=opensearch&search={requests.utils.quote(tema)}&limit=1&namespace=0&format=json",
+            f"[https://es.wikipedia.org/w/api.php?action=opensearch&search=](https://es.wikipedia.org/w/api.php?action=opensearch&search=){requests.utils.quote(tema)}&limit=1&namespace=0&format=json",
             timeout=6,
             headers=headers
         )
@@ -802,7 +815,7 @@ def obtener_wikipedia(prompt_usuario):
                 titulo_buscado = arr[1][0]
 
         res = requests.get(
-            f"https://es.wikipedia.org/api/rest_v1/page/summary/{requests.utils.quote(titulo_buscado)}",
+            f"[https://es.wikipedia.org/api/rest_v1/page/summary/](https://es.wikipedia.org/api/rest_v1/page/summary/){requests.utils.quote(titulo_buscado)}",
             timeout=7,
             headers=headers
         )
@@ -832,7 +845,7 @@ def obtener_cotizaciones(prompt_usuario):
         return _DOLAR_CACHE["texto"]
 
     try:
-        r = requests.get("https://dolarapi.com/v1/dolares", timeout=7, headers={"User-Agent": "NovaV32/1.0"})
+        r = requests.get("[https://dolarapi.com/v1/dolares](https://dolarapi.com/v1/dolares)", timeout=7, headers={"User-Agent": "NovaV32/1.0"})
         r.raise_for_status()
         items = r.json() or []
         if not isinstance(items, list) or not items:
