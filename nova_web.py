@@ -147,7 +147,8 @@ def _resolver_ubicacion(texto):
             try:
                 g = requests.get(
                     f"https://geocoding-api.open-meteo.com/v1/search?name={requests.utils.quote(candidato)}&count=1&language=es",
-                    timeout=6
+                    timeout=6,
+                    headers={"User-Agent": "NovaV32/1.0"}
                 )
                 resultados = (g.json() or {}).get("results") or []
                 if resultados:
@@ -174,7 +175,11 @@ def obtener_clima(prompt_usuario, history=None):
     if not es_consulta_clima:
         return None
 
-    lat, lon, lugar = _resolver_ubicacion(prompt_usuario)
+    if "formosa" in prompt_usuario.lower():
+        lat, lon, lugar = -26.1849, -58.1731, "Formosa, AR"
+    else:
+        lat, lon, lugar = _resolver_ubicacion(prompt_usuario)
+
     try:
         url = (
             f"https://api.open-meteo.com/v1/forecast"
@@ -182,11 +187,11 @@ def obtener_clima(prompt_usuario, history=None):
             f"&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
             f"&timezone=America/Argentina/Buenos_Aires"
         )
-        r = requests.get(url, timeout=8)
+        r = requests.get(url, timeout=8, headers={"User-Agent": "NovaV32/1.0"})
         r.raise_for_status()
         cur = (r.json() or {}).get("current") or {}
         if "temperature_2m" not in cur:
-            return None
+            return f"Error al leer campos de clima de Open-Meteo para {lugar}."
         estado = CLIMA_CODIGOS.get(cur.get("weather_code"), "condición variable")
         return (
             f"Datos obtenidos desde Open-Meteo para {lugar}: "
@@ -194,8 +199,8 @@ def obtener_clima(prompt_usuario, history=None):
             f"sensación térmica {cur.get('apparent_temperature')}°C, "
             f"humedad {cur.get('relative_humidity_2m')}%, viento {cur.get('wind_speed_10m')} km/h."
         )
-    except Exception:
-        return None
+    except Exception as ex:
+        return f"Fallo de conexión con Open-Meteo para {lugar}: {type(ex).__name__}"
 
 @app.route("/")
 def index():
@@ -313,9 +318,9 @@ def chat():
             "excesivamente efusivo, exclamaciones redundantes o jerga futurista, proyectando claridad técnica y "
             "precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. "
             "Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación. "
-            "Si el mensaje incluye datos obtenidos desde Open-Meteo, informa esos valores con precisión; si no hay "
-            "datos meteorológicos adjuntos, indica de forma breve que no se pudieron obtener en este momento sin "
-            "inventar encabezados."
+            "Si el mensaje incluye datos obtenidos desde Open-Meteo, informa esos valores con precisión; si indica "
+            "un fallo de conexión o que no se pudieron obtener datos, reporta ese motivo de forma breve sin inventar "
+            "encabezados."
         )
         config_simple = types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
         try:
