@@ -1,6 +1,7 @@
 import os, base64, io, random, re
 from flask import Flask, request, jsonify, render_template_string
 import requests
+from google import genai
 app = Flask(__name__)
 HTML = """
 <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova V32</title>
@@ -37,7 +38,7 @@ body{background:#0f0a1f;color:white;font-family:sans-serif;margin:0}
 input[type=text]{flex:1;background:#1e1a36;border:2px solid #7c3aed;border-radius:12px;padding:10px;color:white}
 </style></head><body>
 <div class="header"><b>NOVA V32</b><button style="background:#7c3aed;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
-<div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button></div>
+<div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button></div>
 <div id="chat" class="chat"></div>
 <div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" id="bulbBtn" onclick="prenderYSalir()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="cine-box"><div class="cine-box-tag">⚡ MODO CINE ACTIVO</div><div class="cine-box-sub" id="cineSub">Toca la bombilla arriba para volver al chat.</div></div></div></div>
 <div class="bar"><input type="file" id="file" accept="image/*" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#00d0a0;color:black;border-radius:12px;padding:10px 14px;border:none">📷</button><input id="txt" type="text" placeholder="Buscar..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#7c3aed;color:white;border-radius:12px;padding:10px 16px;border:none">></button></div>
@@ -55,7 +56,7 @@ function addMsg(text,who,videoId=null,videos=null,img=null){
   if(img){ const im=document.createElement('img'); im.src=img; im.style.width='100%'; im.style.borderRadius='12px'; im.style.marginTop='8px'; d.appendChild(im); }
   document.getElementById('chat').appendChild(d); window.scrollTo(0,document.body.scrollHeight); localStorage.setItem('chat',document.getElementById('chat').innerHTML);
 }
-async function enviar(){ let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return; addMsg(t||'Generar','user',null,null,archivoBase64); document.getElementById('txt').value=''; let e=modo==='vikingo'?'/api/generate':'/api/youtube'; const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:archivoBase64})}); const data=await r.json(); addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null); archivoBase64=null; }
+async function enviar(){ let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return; addMsg(t||'Generar','user',null,null,archivoBase64); document.getElementById('txt').value=''; let e=modo==='vikingo'?'/api/generate':(modo==='chat'?'/api/chat':'/api/youtube'); const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:archivoBase64})}); const data=await r.json(); addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null); archivoBase64=null; }
 window.onload=()=>{ const c=localStorage.getItem('chat'); if(c)document.getElementById('chat').innerHTML=c; }
 </script></body></html>
 """
@@ -93,5 +94,18 @@ def youtube():
         res=buscar_youtube(prompt)
         if res: return jsonify({"text":f"{len(res)} videos","videos":res})
     return jsonify({"text":"Escribi que buscar"})
+@app.route("/api/chat", methods=["POST"])
+def chat():
+    p=request.json.get("prompt","").strip()
+    if not p: return jsonify({"text":"Escribi algo para charlar"})
+    try:
+        client=genai.Client()  # lee GEMINI_API_KEY de Render
+        r=client.models.generate_content(
+            model="gemini-flash-latest",
+            contents="Eres Nova, una asistente amigable. Responde en español y de forma breve. "+p,
+        )
+        return jsonify({"text":r.text})
+    except Exception as ex:
+        return jsonify({"text":"Error: "+str(ex)})
 if __name__=="__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)))
