@@ -126,7 +126,7 @@ def get_client():
     # Un solo cliente para toda la app (ahorra memoria). Lee GEMINI_API_KEY de Render.
     global _client
     if _client is None:
-        _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=9000))
+        _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=10000))
     return _client
 @app.route("/api/chat", methods=["POST"])
 def chat():
@@ -143,7 +143,7 @@ def chat():
         config=types.GenerateContentConfig(system_instruction="Eres Nova, una asistente amigable. Responde en español y de forma breve. Recuerda lo que se habló antes en la conversación.")
         client=get_client()
         ultimo=""
-        for m in ["gemini-3.8-flash","gemini-3.5-flash","gemini-flash-latest"]:
+        for m in ["gemini-3.8-flash","gemini-3.5-flash"]:
             try:
                 r=client.models.generate_content(model=m, contents=contents, config=config)
                 return jsonify({"text":r.text or "No pude generar respuesta, intenta de nuevo"})
