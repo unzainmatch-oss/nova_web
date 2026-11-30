@@ -1,4 +1,4 @@
-import os, base64, io, random, re, secrets, hmac, hashlib, time, sqlite3
+import os, base64, io, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from flask import Flask, request, jsonify, render_template_string
@@ -99,6 +99,71 @@ def gestionar_notas(prompt_usuario, usuario_id):
 
     return None
 
+def analizar_serie_predictiva(prompt_usuario):
+    tl = prompt_usuario.lower()
+    gatillos = ("predice", "predecir", "proyecta", "proyectar", "tendencia", "serie", "pronostica", "pronosticar", "regresión", "regresion", "media móvil", "media movil", "analiza")
+    if not any(g in tl for g in gatillos):
+        return None
+
+    # Extraer números (enteros o decimales, positivos o negativos)
+    tokens = re.findall(r"(?<![a-zA-Z0-9_])-?\d+(?:[.,]\d+)?", prompt_usuario)
+    valores = []
+    for tok in tokens:
+        try:
+            num = float(tok.replace(",", "."))
+            if math.isfinite(num):
+                valores.append(num)
+        except ValueError:
+            pass
+
+    if len(valores) < 3:
+        return None
+
+    n = len(valores)
+    promedio = statistics.mean(valores)
+    mediana = statistics.median(valores)
+    minimo = min(valores)
+    maximo = max(valores)
+    desvio = statistics.stdev(valores) if n > 1 else 0.0
+
+    # Regresión lineal simple y = a + b*x para x = 0..n-1
+    xs = list(range(n))
+    x_mean = statistics.mean(xs)
+    y_mean = promedio
+    denom = sum((x - x_mean) ** 2 for x in xs)
+    pendiente = (sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, valores)) / denom) if denom != 0 else 0.0
+    intercepto = y_mean - pendiente * x_mean
+
+    proyeccion_lineal = [round(intercepto + pendiente * (n + k), 4) for k in range(3)]
+
+    # Suavizamiento exponencial simple (alpha = 0.4)
+    alpha = 0.4
+    ses = valores[0]
+    for v in valores[1:]:
+        ses = alpha * v + (1.0 - alpha) * ses
+
+    # Media móvil de ventana 3
+    ventana = min(3, n)
+    media_movil = round(statistics.mean(valores[-ventana:]), 4)
+
+    if pendiente > 1e-6:
+        direccion = "creciente (al alza)"
+    elif pendiente < -1e-6:
+        direccion = "decreciente (a la baja)"
+    else:
+        direccion = "estable / plana"
+
+    return (
+        f"Análisis predictivo nativo (n={n} puntos): "
+        f"valores={valores} | "
+        f"promedio={round(promedio, 4)}, mediana={round(mediana, 4)}, "
+        f"mínimo={minimo}, máximo={maximo}, desv_estándar={round(desvio, 4)} | "
+        f"tendencia={direccion}, pendiente_por_paso={round(pendiente, 4)}, "
+        f"media_móvil_{ventana}={media_movil}, "
+        f"suavizamiento_exponencial_siguiente={round(ses, 4)}, "
+        f"proyección_lineal_3_pasos={proyeccion_lineal}."
+    )
+
 HTML = """
 <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova V32</title>
 <style>
@@ -142,13 +207,13 @@ input[type=text]{flex:1;background:#1a212b;border:1px solid #2a3441;border-radiu
 input[type=text]:focus{outline:none;border-color:#3b82f6}
 .time{font-size:11px;color:#94a3b8;text-align:right;margin-top:4px}
 </style></head><body>
-<div class="header"><b>NOVA V32</b><button style="background:#3b82f6;border:none;padding:8px 14px;border-radius:12px;color:#e2e8f0;cursor:pointer" onclick="var k=localStorage.getItem('novakey');localStorage.clear();if(k)localStorage.setItem('novakey',k);location.reload()">Borrar</button></div>
+<div class="header"><b>NOVA V32</b><button style="background:#3b82f6;border:none;padding:8px 14px;border-radius:12px;color:#e2e8f0;cursor:pointer" onclick="var k=localStorage.getItem('novakey');localStorage.clear();if(k)localStorage.setItem('novakey',k);localStorage.setItem('novamodo','chat');location.reload()">Borrar</button></div>
 <div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button></div>
 <div id="chat" class="chat"></div>
 <div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" id="bulbBtn" onclick="prenderYSalir()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="cine-box"><div class="cine-box-tag">⚡ MODO CINE ACTIVO</div><div class="cine-box-sub" id="cineSub">Toca la bombilla arriba para volver al chat.</div></div></div></div>
 <div class="bar"><input type="file" id="file" accept="image/*" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 14px;border:none;cursor:pointer">📷</button><input id="txt" type="text" placeholder="Buscar..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 16px;border:none;cursor:pointer">></button></div>
 <script>
-let archivoBase64=null, modo='youtube', historial=[];
+let archivoBase64=null, modo=localStorage.getItem('novamodo')||'chat', historial=[];
 try{ historial=JSON.parse(localStorage.getItem('hist')||'[]'); }catch(e){ historial=[]; }
 let mensajes=[]; try{ mensajes=JSON.parse(localStorage.getItem('msgs')||'[]'); }catch(e){ mensajes=[]; }
 function hora(ts){ const d=new Date(ts); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
@@ -159,7 +224,7 @@ function limpiarTexto(t){
     .replace(/^\\s*\\*\\s+/gm, '• ')
     .replace(/\\*/g, '');
 }
-function setTool(t){ modo=t; addMsg('Modo '+t,'bot',null,null,null,null,false); }
+function setTool(t){ modo=t; localStorage.setItem('novamodo',t); addMsg('Modo '+t,'bot',null,null,null,null,false); }
 function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; addMsg('Foto cargada','user',null,null,e.target.result); }; r.readAsDataURL(f); }
 function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
 function prenderYSalir(){ document.getElementById('bulbBtn').classList.add('encendido'); setTimeout(closeCine, 220); }
@@ -583,6 +648,9 @@ def chat():
             return jsonify(generar_imagen_vikingo(cmd_valor))
 
         extras = [obtener_hora_local()]
+        serie_info = analizar_serie_predictiva(p)
+        if serie_info:
+            extras.append(serie_info)
         notas_info = gestionar_notas(p, idk)
         if notas_info:
             extras.append(notas_info)
@@ -613,8 +681,8 @@ def chat():
             "precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. "
             "Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación. "
             "Usa la fecha y hora local de Argentina indicada en el mensaje cuando pregunten por la hora o fecha, "
-            "y respeta los resultados de notas/recordatorios en SQLite, clima, Wikipedia o cotizaciones sin "
-            "inventar encabezados."
+            "y respeta los resultados de análisis predictivo, notas/recordatorios en SQLite, clima, Wikipedia "
+            "o cotizaciones sin inventar encabezados."
         )
         config_simple = types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
         try:
