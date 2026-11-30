@@ -2,48 +2,56 @@ import os, base64, io, random, re
 from flask import Flask, request, jsonify, render_template_string
 import requests
 from google import genai
+from google.genai import types
 app = Flask(__name__)
 HTML = """
 <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova V32</title>
 <style>
-body{background:#0f0a1f;color:white;font-family:sans-serif;margin:0}
-.header{display:flex;justify-content:space-between;padding:12px;background:#1a1230;border-bottom:2px solid #7c3aed;position:sticky;top:0;z-index:10}
-.tools{display:flex;gap:8px;padding:8px;background:#15102a}
-.tool-btn{background:#252040;border:1px solid #7c3aed;color:white;padding:8px 16px;border-radius:20px}
+body{background:#000;color:white;font-family:sans-serif;margin:0}
+.header{display:flex;justify-content:space-between;padding:12px;background:#0a0003;border-bottom:2px solid #ff1133;box-shadow:0 0 14px rgba(255,17,51,0.6);position:sticky;top:0;z-index:10}
+.header b{color:#ff1133;text-shadow:0 0 8px #ff1133}
+.tools{display:flex;gap:8px;padding:8px;background:#050001}
+.tool-btn{background:#140004;border:1px solid #ff1133;color:white;padding:8px 16px;border-radius:20px;box-shadow:0 0 6px rgba(255,17,51,0.5)}
 .chat{padding:10px;padding-bottom:130px}
 .msg{max-width:96%;padding:10px;border-radius:16px;margin:8px 0}
-.user{background:#7c3aed;margin-left:auto}.bot{background:#252040}
+.user{background:#ff1133;margin-left:auto;box-shadow:0 0 10px rgba(255,17,51,0.6)}
+.bot{background:#1a0006;border:1px solid #5c0014}
+.thinking{color:#ff4d6a;text-shadow:0 0 8px #ff1133;border:1px solid #ff1133;animation:pulso 1.2s ease-in-out infinite}
+.dots::after{content:'';animation:puntos 1.2s steps(4,end) infinite}
+@keyframes puntos{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}100%{content:''}}
+@keyframes pulso{0%,100%{box-shadow:0 0 4px rgba(255,17,51,0.3)}50%{box-shadow:0 0 16px rgba(255,17,51,0.9)}}
 .video-wrap{width:100%;aspect-ratio:16/9;background:black;border-radius:12px;overflow:hidden;margin-top:10px}
 .video-wrap iframe{width:100%;height:100%;border:none}
-.mini-btn{background:#1f1a3a;border:1px solid #7c3aed;color:white;padding:6px 12px;border-radius:10px}
-.netflix-card{position:relative;width:100%;height:230px;border-radius:16px;overflow:hidden;cursor:pointer;margin-bottom:12px;border:1px solid #3a2d70}
+.mini-btn{background:#140004;border:1px solid #ff1133;color:white;padding:6px 12px;border-radius:10px}
+.netflix-card{position:relative;width:100%;height:230px;border-radius:16px;overflow:hidden;cursor:pointer;margin-bottom:12px;border:1px solid #ff1133;box-shadow:0 0 10px rgba(255,17,51,0.5)}
 .netflix-card img{width:100%;height:100%;object-fit:cover}
 .netflix-overlay{position:absolute;inset:0;background:linear-gradient(to top, rgba(0,0,0,0.8), transparent)}
-.netflix-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:68px;height:68px;background:rgba(124,58,237,0.9);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:32px;border:3px solid white}
+.netflix-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:68px;height:68px;background:rgba(255,17,51,0.9);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:32px;border:3px solid white}
 #cinemaOverlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:black;z-index:9999;overflow-y:auto}
 .cine-top{height:80px;background:black;display:flex;align-items:center;justify-content:center}
 .bulb-btn{width:70px;height:70px;background:#111;border:3px solid #555;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:36px;opacity:0.45;box-shadow:none;cursor:pointer;transition:all 0.2s ease}
 .bulb-btn.encendido{border-color:yellow;opacity:1;box-shadow:0 0 20px yellow}
 .cine-video-wrap{width:100%;aspect-ratio:16/9;background:black}
 .cine-video-wrap iframe{width:100%;height:100%;border:none}
-.cine-info{padding:14px;background:#050008}
-.cine-title{color:#00e5ff;font-weight:bold;font-size:18px;margin-bottom:12px;text-transform:lowercase}
-.cine-btn{width:200px;padding:10px;border-radius:20px;border:2px solid #00e5ff;font-weight:bold;margin-bottom:10px;display:block;text-align:center;cursor:pointer}
-.cine-btn-blue{background:#00a6ff;color:white;box-shadow:0 0 10px #00e5ff}
-.cine-btn-pink{background:#ff0a5c;color:white;box-shadow:0 0 10px #00e5ff}
-.cine-box{margin-top:14px;padding:16px;border-radius:16px;background:linear-gradient(135deg,#140c29,#091926);border:2px solid #00e5ff;box-shadow:0 0 12px rgba(0,229,255,0.35)}
-.cine-box-tag{font-size:12px;font-weight:bold;letter-spacing:1px;color:#00e5ff;margin-bottom:6px}
+.cine-info{padding:14px;background:#050001}
+.cine-title{color:#ff1133;font-weight:bold;font-size:18px;margin-bottom:12px;text-transform:lowercase;text-shadow:0 0 8px #ff1133}
+.cine-btn{width:200px;padding:10px;border-radius:20px;border:2px solid #ff1133;font-weight:bold;margin-bottom:10px;display:block;text-align:center;cursor:pointer}
+.cine-btn-blue{background:#ff1133;color:white;box-shadow:0 0 10px #ff1133}
+.cine-btn-pink{background:#7a0016;color:white;box-shadow:0 0 10px #ff1133}
+.cine-box{margin-top:14px;padding:16px;border-radius:16px;background:linear-gradient(135deg,#1a0006,#000);border:2px solid #ff1133;box-shadow:0 0 12px rgba(255,17,51,0.45)}
+.cine-box-tag{font-size:12px;font-weight:bold;letter-spacing:1px;color:#ff1133;margin-bottom:6px}
 .cine-box-sub{font-size:14px;color:#e2e8f0}
-.bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:#0f0a1f;border-top:2px solid #7c3aed}
-input[type=text]{flex:1;background:#1e1a36;border:2px solid #7c3aed;border-radius:12px;padding:10px;color:white}
+.bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:#000;border-top:2px solid #ff1133;box-shadow:0 0 14px rgba(255,17,51,0.5)}
+input[type=text]{flex:1;background:#140004;border:2px solid #ff1133;border-radius:12px;padding:10px;color:white}
 </style></head><body>
-<div class="header"><b>NOVA V32</b><button style="background:#7c3aed;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
+<div class="header"><b>NOVA V32</b><button style="background:#ff1133;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
 <div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button></div>
 <div id="chat" class="chat"></div>
 <div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" id="bulbBtn" onclick="prenderYSalir()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="cine-box"><div class="cine-box-tag">⚡ MODO CINE ACTIVO</div><div class="cine-box-sub" id="cineSub">Toca la bombilla arriba para volver al chat.</div></div></div></div>
-<div class="bar"><input type="file" id="file" accept="image/*" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#00d0a0;color:black;border-radius:12px;padding:10px 14px;border:none">📷</button><input id="txt" type="text" placeholder="Buscar..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#7c3aed;color:white;border-radius:12px;padding:10px 16px;border:none">></button></div>
+<div class="bar"><input type="file" id="file" accept="image/*" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#ff1133;color:white;border-radius:12px;padding:10px 14px;border:none">📷</button><input id="txt" type="text" placeholder="Buscar..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#ff1133;color:white;border-radius:12px;padding:10px 16px;border:none">></button></div>
 <script>
-let archivoBase64=null, modo='youtube';
+let archivoBase64=null, modo='youtube', historial=[];
+try{ historial=JSON.parse(localStorage.getItem('hist')||'[]'); }catch(e){ historial=[]; }
 function setTool(t){ modo=t; addMsg('Modo '+t,'bot'); }
 function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; addMsg('Foto cargada','user',null,null,e.target.result); }; r.readAsDataURL(f); }
 function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
@@ -56,7 +64,26 @@ function addMsg(text,who,videoId=null,videos=null,img=null){
   if(img){ const im=document.createElement('img'); im.src=img; im.style.width='100%'; im.style.borderRadius='12px'; im.style.marginTop='8px'; d.appendChild(im); }
   document.getElementById('chat').appendChild(d); window.scrollTo(0,document.body.scrollHeight); localStorage.setItem('chat',document.getElementById('chat').innerHTML);
 }
-async function enviar(){ let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return; addMsg(t||'Generar','user',null,null,archivoBase64); document.getElementById('txt').value=''; let e=modo==='vikingo'?'/api/generate':(modo==='chat'?'/api/chat':'/api/youtube'); const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:archivoBase64})}); const data=await r.json(); addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null); archivoBase64=null; }
+async function enviar(){
+  let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return;
+  addMsg(t||'Generar','user',null,null,archivoBase64);
+  document.getElementById('txt').value='';
+  let e=modo==='vikingo'?'/api/generate':(modo==='chat'?'/api/chat':'/api/youtube');
+  const th=document.createElement('div'); th.className='msg bot thinking'; th.innerHTML='Nova está pensando<span class="dots"></span>';
+  document.getElementById('chat').appendChild(th); window.scrollTo(0,document.body.scrollHeight);
+  try{
+    const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:archivoBase64,history:(modo==='chat'?historial:[])})});
+    const data=await r.json();
+    th.remove();
+    addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null);
+    if(modo==='chat' && data.text && !data.text.startsWith('Error')){
+      historial.push({role:'user',text:t},{role:'model',text:data.text});
+      historial=historial.slice(-20);
+      localStorage.setItem('hist',JSON.stringify(historial));
+    }
+  }catch(err){ th.remove(); addMsg('No pude conectar, intenta de nuevo','bot'); }
+  archivoBase64=null;
+}
 window.onload=()=>{ const c=localStorage.getItem('chat'); if(c)document.getElementById('chat').innerHTML=c; }
 </script></body></html>
 """
@@ -96,8 +123,16 @@ def youtube():
     return jsonify({"text":"Escribi que buscar"})
 @app.route("/api/chat", methods=["POST"])
 def chat():
-    p=request.json.get("prompt","").strip()
+    d=request.json or {}
+    p=d.get("prompt","").strip()
     if not p: return jsonify({"text":"Escribi algo para charlar"})
+    contents=[]
+    for h in (d.get("history") or [])[-20:]:
+        rol="model" if h.get("role")=="model" else "user"
+        txt=str(h.get("text",""))[:2000]
+        if txt: contents.append({"role":rol,"parts":[{"text":txt}]})
+    contents.append({"role":"user","parts":[{"text":p}]})
+    config=types.GenerateContentConfig(system_instruction="Eres Nova, una asistente amigable. Responde en español y de forma breve. Recuerda lo que se habló antes en la conversación.")
     ultimo=""
     try:
         client=genai.Client(http_options={"api_version":"v1beta"})  # lee GEMINI_API_KEY de Render
@@ -105,10 +140,7 @@ def chat():
         return jsonify({"text":"Error con la clave: "+str(ex)})
     for m in ["gemini-flash-latest","gemini-3.5-flash","gemini-2.5-flash"]:
         try:
-            r=client.models.generate_content(
-                model=m,
-                contents="Eres Nova, una asistente amigable. Responde en español y de forma breve. "+p,
-            )
+            r=client.models.generate_content(model=m, contents=contents, config=config)
             return jsonify({"text":r.text})
         except Exception as ex:
             ultimo=str(ex)
