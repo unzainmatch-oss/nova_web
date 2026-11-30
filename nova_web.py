@@ -60,6 +60,12 @@ try{ historial=JSON.parse(localStorage.getItem('hist')||'[]'); }catch(e){ histor
 let mensajes=[]; try{ mensajes=JSON.parse(localStorage.getItem('msgs')||'[]'); }catch(e){ mensajes=[]; }
 function hora(ts){ const d=new Date(ts); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
 function guardar(){ try{ localStorage.setItem('msgs',JSON.stringify(mensajes.slice(-60))); }catch(e){ try{ mensajes=mensajes.slice(-15); localStorage.setItem('msgs',JSON.stringify(mensajes)); }catch(e2){} } }
+function limpiarTexto(t){
+  return String(t || '')
+    .replace(/\\*\\*(.*?)\\*\\*/g, '$1')
+    .replace(/^\\s*\\*\\s+/gm, '• ')
+    .replace(/\\*/g, '');
+}
 function setTool(t){ modo=t; addMsg('Modo '+t,'bot',null,null,null,null,false); }
 function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; addMsg('Foto cargada','user',null,null,e.target.result); }; r.readAsDataURL(f); }
 function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
@@ -67,13 +73,14 @@ function prenderYSalir(){ document.getElementById('bulbBtn').classList.add('ence
 function closeCine(){ document.getElementById('cinemaOverlay').style.display='none'; document.getElementById('cinePlayer').innerHTML=''; document.body.style.overflow='auto'; }
 function addMsg(text,who,videoId=null,videos=null,img=null,ts=null,persistir=true){
   ts=ts||Date.now();
-  const d=document.createElement('div'); d.className='msg '+who; const p=document.createElement('div'); p.innerText=text; d.appendChild(p);
-  if(videoId){ const w=document.createElement('div'); w.className='video-wrap'; w.innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0"></iframe>'; d.appendChild(w); const a=document.createElement('div'); a.style.display='flex'; a.style.gap='8px'; a.style.marginTop='8px'; a.innerHTML='<button class="mini-btn" onclick="openCine(\\''+videoId+'\\',\\''+text.replace(/'/g,'')+'\\')">🎬 CINE</button><button class="mini-btn" onclick="this.closest(\\'.msg\\').querySelector(\\'.video-wrap\\').requestFullscreen()">⛶ LLENO</button>'; d.appendChild(a); }
+  const textoLimpio=limpiarTexto(text);
+  const d=document.createElement('div'); d.className='msg '+who; const p=document.createElement('div'); p.innerText=textoLimpio; d.appendChild(p);
+  if(videoId){ const w=document.createElement('div'); w.className='video-wrap'; w.innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0"></iframe>'; d.appendChild(w); const a=document.createElement('div'); a.style.display='flex'; a.style.gap='8px'; a.style.marginTop='8px'; a.innerHTML='<button class="mini-btn" onclick="openCine(\\''+videoId+'\\',\\''+textoLimpio.replace(/'/g,'')+'\\')">🎬 CINE</button><button class="mini-btn" onclick="this.closest(\\'.msg\\').querySelector(\\'.video-wrap\\').requestFullscreen()">⛶ LLENO</button>'; d.appendChild(a); }
   if(videos){ videos.forEach(v=>{ const c=document.createElement('div'); c.className='netflix-card'; c.innerHTML='<img src="https://img.youtube.com/vi/'+v.id+'/hqdefault.jpg"><div class="netflix-overlay"></div><div class="netflix-play">▶</div>'; c.onclick=()=>openCine(v.id, v.title); d.appendChild(c); }); }
   if(img){ const im=document.createElement('img'); im.src=img; im.style.width='100%'; im.style.borderRadius='12px'; im.style.marginTop='8px'; d.appendChild(im); }
   const hh=document.createElement('div'); hh.className='time'; hh.innerText=hora(ts); d.appendChild(hh);
   document.getElementById('chat').appendChild(d); window.scrollTo(0,document.body.scrollHeight);
-  if(persistir){ mensajes.push({text:text,who:who,videoId:videoId,videos:videos,hasImg:!!img,ts:ts}); guardar(); }
+  if(persistir){ mensajes.push({text:textoLimpio,who:who,videoId:videoId,videos:videos,hasImg:!!img,ts:ts}); guardar(); }
 }
 async function enviar(){
   let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return;
@@ -140,7 +147,7 @@ CLIMA_CODIGOS = {
 }
 
 _CLIMA_CACHE = {}
-CACHE_TTL_SEGUNDOS = 600  # 10 minutos
+CACHE_TTL_SEGUNDOS = 600
 
 def _resolver_ubicacion(texto):
     m = re.search(r"\b(?:en|de|para)\s+([a-záéíóúñü\s]{2,30})$", texto.lower().strip())
