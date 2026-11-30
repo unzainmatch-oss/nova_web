@@ -1,10 +1,107 @@
-import os, base64, io, random, re, secrets, hmac, hashlib, time
+import os, base64, io, random, re, secrets, hmac, hashlib, time, sqlite3
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from flask import Flask, request, jsonify, render_template_string
 import requests
 from google import genai
 from google.genai import types
 
 app = Flask(__name__)
+
+ZONA_AR = ZoneInfo("America/Argentina/Buenos_Aires")
+DB_PATH = os.environ.get("NOVA_DB_PATH", "nova_notas.db")
+
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                usuario_id TEXT NOT NULL,
+                contenido TEXT NOT NULL,
+                creado_en TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+init_db()
+
+def obtener_hora_local():
+    ahora = datetime.now(ZONA_AR)
+    return f"Fecha y hora actual (America/Argentina/Buenos_Aires): {ahora.strftime('%d/%m/%Y %H:%M:%S')}."
+
+def gestionar_notas(prompt_usuario, usuario_id):
+    t = prompt_usuario.strip()
+    tl = t.lower()
+
+    # Guardar nota o recordatorio
+    patrones_guardar = (
+        r"^(?:anota|anotá|guarda|guardá|recuérdame|recuerdame|recordame|recordá|crea una nota|agrega una nota)\s+(?:que\s+)?(.+)$",
+        r"^(?:nota|recordatorio)\s*:\s*(.+)$"
+    )
+    for pat in patrones_guardar:
+        m = re.match(pat, t, flags=re.IGNORECASE)
+        if m:
+            texto_nota = m.group(1).strip()
+            if texto_nota:
+                ahora_str = datetime.now(ZONA_AR).strftime("%d/%m/%Y %H:%M")
+                conn = sqlite3.connect(DB_PATH)
+                try:
+                    cur = conn.execute(
+                        "INSERT INTO notas (usuario_id, contenido, creado_en) VALUES (?, ?, ?)",
+                        (usuario_id, texto_nota, ahora_str)
+                    )
+                    conn.commit()
+                    nid = cur.lastrowid
+                finally:
+                    conn.close()
+                return f"Nota guardada en SQLite con ID #{nid}: '{texto_nota}' ({ahora_str})."
+
+    # Borrar una nota por número/ID
+    m_borrar_id = re.match(r"^(?:borra|borrá|elimina|eliminá|quita|quitá)\s+(?:la\s+)?nota\s+#?(\d+)$", tl)
+    if m_borrar_id:
+        nid = int(m_borrar_id.group(1))
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            cur = conn.execute("DELETE FROM notas WHERE id = ? AND usuario_id = ?", (nid, usuario_id))
+            conn.commit()
+            borradas = cur.rowcount
+        finally:
+            conn.close()
+        if borradas:
+            return f"Nota #{nid} eliminada."
+        return f"No se encontró la nota #{nid} para tu clave."
+
+    # Borrar todas las notas
+    if any(k in tl for k in ("borra mis notas", "borrá mis notas", "elimina mis notas", "eliminá mis notas", "limpia mis notas")):
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            conn.execute("DELETE FROM notas WHERE usuario_id = ?", (usuario_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        return "Todas tus notas y recordatorios guardados fueron eliminados."
+
+    # Listar / leer notas
+    if any(k in tl for k in ("mis notas", "mis recordatorios", "qué notas tengo", "que notas tengo", "lee mis notas", "ver notas", "ver recordatorios")):
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            filas = conn.execute(
+                "SELECT id, contenido, creado_en FROM notas WHERE usuario_id = ? ORDER BY id DESC LIMIT 20",
+                (usuario_id,)
+            ).fetchall()
+        finally:
+            conn.close()
+        if not filas:
+            return "No tienes notas ni recordatorios guardados en SQLite."
+        lineas = [f"#{r[0]} ({r[2]}): {r[1]}" for r in filas]
+        return "Notas guardadas en SQLite:\n" + "\n".join(lineas)
+
+    return None
 
 HTML = """
 <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova V32</title>
@@ -435,7 +532,10 @@ def chat():
         if not p:
             return jsonify({"text": "Escribi algo para charlar"})
 
-        extras = []
+        extras = [obtener_hora_local()]
+        notas_info = gestionar_notas(p, idk)
+        if notas_info:
+            extras.append(notas_info)
         clima_info = obtener_clima(p, d.get("history"))
         if clima_info:
             extras.append(clima_info)
@@ -446,7 +546,7 @@ def chat():
         if dolar_info:
             extras.append(dolar_info)
 
-        mensaje_modelo = f"{p}\n\n" + "\n".join(extras) if extras else p
+        mensaje_modelo = f"{p}\n\n" + "\n".join(extras)
 
         contents = []
         for h in (d.get("history") or [])[-20:]:
@@ -462,7 +562,8 @@ def chat():
             "excesivamente efusivo, exclamaciones redundantes o jerga futurista, proyectando claridad técnica y "
             "precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. "
             "Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación. "
-            "Si el mensaje incluye datos adjuntos (clima, Wikipedia o cotizaciones), úsalos con precisión sin "
+            "Usa la fecha y hora local de Argentina indicada en el mensaje cuando pregunten por la hora o fecha, "
+            "y respeta los resultados de notas/recordatorios en SQLite, clima, Wikipedia o cotizaciones sin "
             "inventar encabezados."
         )
         config_simple = types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
