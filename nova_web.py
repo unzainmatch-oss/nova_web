@@ -81,7 +81,7 @@ async function enviar(){
       historial=historial.slice(-20);
       localStorage.setItem('hist',JSON.stringify(historial));
     }
-  }catch(err){ th.remove(); addMsg('No pude conectar, intenta de nuevo','bot'); }
+  }catch(err){ th.remove(); addMsg('El servidor está despertando o tardó mucho. Espera unos segundos y vuelve a intentar.','bot'); }
   archivoBase64=null;
 }
 window.onload=()=>{ const c=localStorage.getItem('chat'); if(c)document.getElementById('chat').innerHTML=c; }
@@ -121,29 +121,36 @@ def youtube():
         res=buscar_youtube(prompt)
         if res: return jsonify({"text":f"{len(res)} videos","videos":res})
     return jsonify({"text":"Escribi que buscar"})
+_client=None
+def get_client():
+    # Un solo cliente para toda la app (ahorra memoria). Lee GEMINI_API_KEY de Render.
+    global _client
+    if _client is None:
+        _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=12000))
+    return _client
 @app.route("/api/chat", methods=["POST"])
 def chat():
-    d=request.json or {}
-    p=d.get("prompt","").strip()
-    if not p: return jsonify({"text":"Escribi algo para charlar"})
-    contents=[]
-    for h in (d.get("history") or [])[-20:]:
-        rol="model" if h.get("role")=="model" else "user"
-        txt=str(h.get("text",""))[:2000]
-        if txt: contents.append({"role":rol,"parts":[{"text":txt}]})
-    contents.append({"role":"user","parts":[{"text":p}]})
-    config=types.GenerateContentConfig(system_instruction="Eres Nova, una asistente amigable. Responde en español y de forma breve. Recuerda lo que se habló antes en la conversación.")
-    ultimo=""
     try:
-        client=genai.Client(http_options={"api_version":"v1beta"})  # lee GEMINI_API_KEY de Render
+        d=request.get_json(silent=True) or {}
+        p=str(d.get("prompt","")).strip()
+        if not p: return jsonify({"text":"Escribi algo para charlar"})
+        contents=[]
+        for h in (d.get("history") or [])[-20:]:
+            rol="model" if h.get("role")=="model" else "user"
+            txt=str(h.get("text",""))[:2000]
+            if txt: contents.append({"role":rol,"parts":[{"text":txt}]})
+        contents.append({"role":"user","parts":[{"text":p}]})
+        config=types.GenerateContentConfig(system_instruction="Eres Nova, una asistente amigable. Responde en español y de forma breve. Recuerda lo que se habló antes en la conversación.")
+        client=get_client()
+        ultimo=""
+        for m in ["gemini-flash-latest","gemini-2.5-flash"]:
+            try:
+                r=client.models.generate_content(model=m, contents=contents, config=config)
+                return jsonify({"text":r.text or "No pude generar respuesta, intenta de nuevo"})
+            except Exception as ex:
+                ultimo=str(ex)
+        return jsonify({"text":"Error: "+ultimo})
     except Exception as ex:
-        return jsonify({"text":"Error con la clave: "+str(ex)})
-    for m in ["gemini-flash-latest","gemini-3.5-flash","gemini-2.5-flash"]:
-        try:
-            r=client.models.generate_content(model=m, contents=contents, config=config)
-            return jsonify({"text":r.text})
-        except Exception as ex:
-            ultimo=str(ex)
-    return jsonify({"text":"Error: "+ultimo})
+        return jsonify({"text":"Error: "+str(ex)})
 if __name__=="__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)))
