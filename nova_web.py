@@ -1,4 +1,4 @@
-import os, base64, io, random, re
+import os, base64, io, random, re, secrets, hmac, hashlib, time
 from flask import Flask, request, jsonify, render_template_string
 import requests
 from google import genai
@@ -44,7 +44,7 @@ body{background:#000;color:white;font-family:sans-serif;margin:0}
 .bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:#000;border-top:2px solid #ff1133;box-shadow:0 0 14px rgba(255,17,51,0.5)}
 input[type=text]{flex:1;background:#140004;border:2px solid #ff1133;border-radius:12px;padding:10px;color:white}
 </style></head><body>
-<div class="header"><b>NOVA V32</b><button style="background:#ff1133;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="localStorage.clear();location.reload()">Borrar</button></div>
+<div class="header"><b>NOVA V32</b><button style="background:#ff1133;border:none;padding:8px 14px;border-radius:12px;color:white" onclick="var k=localStorage.getItem('novakey');localStorage.clear();if(k)localStorage.setItem('novakey',k);location.reload()">Borrar</button></div>
 <div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button></div>
 <div id="chat" class="chat"></div>
 <div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" id="bulbBtn" onclick="prenderYSalir()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="cine-box"><div class="cine-box-tag">⚡ MODO CINE ACTIVO</div><div class="cine-box-sub" id="cineSub">Toca la bombilla arriba para volver al chat.</div></div></div></div>
@@ -66,17 +66,24 @@ function addMsg(text,who,videoId=null,videos=null,img=null){
 }
 async function enviar(){
   let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return;
+  let headers={'Content-Type':'application/json'};
+  if(modo==='chat'){
+    let k=(localStorage.getItem('novakey')||'').trim();
+    if(!k){ k=(window.prompt('Pega tu clave Nova (empieza con nova-)')||'').trim(); if(!k){ addMsg('Para chatear necesitas una clave Nova.','bot'); return; } localStorage.setItem('novakey',k); }
+    headers['x-api-key']=k;
+  }
   addMsg(t||'Generar','user',null,null,archivoBase64);
   document.getElementById('txt').value='';
   let e=modo==='vikingo'?'/api/generate':(modo==='chat'?'/api/chat':'/api/youtube');
   const th=document.createElement('div'); th.className='msg bot thinking'; th.innerHTML='Nova está pensando<span class="dots"></span>';
   document.getElementById('chat').appendChild(th); window.scrollTo(0,document.body.scrollHeight);
   try{
-    const r=await fetch(e,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:t,image:archivoBase64,history:(modo==='chat'?historial:[])})});
+    const r=await fetch(e,{method:'POST',headers:headers,body:JSON.stringify({prompt:t,image:archivoBase64,history:(modo==='chat'?historial:[])})});
     const data=await r.json();
     th.remove();
+    if(r.status===401) localStorage.removeItem('novakey');
     addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null);
-    if(modo==='chat' && data.text && !data.text.startsWith('Error')){
+    if(modo==='chat' && r.ok && data.text && !data.text.startsWith('Error')){
       historial.push({role:'user',text:t},{role:'model',text:data.text});
       historial=historial.slice(-20);
       localStorage.setItem('hist',JSON.stringify(historial));
@@ -121,6 +128,41 @@ def youtube():
         res=buscar_youtube(prompt)
         if res: return jsonify({"text":f"{len(res)} videos","videos":res})
     return jsonify({"text":"Escribi que buscar"})
+SECRET=os.environ.get("NOVA_SECRET","")
+ADMIN=os.environ.get("ADMIN_KEY","")
+REVOCADAS=set(x.strip() for x in os.environ.get("REVOKED_KEYS","").split(",") if x.strip())
+USOS={}
+def _firmar(idk):
+    return hmac.new(SECRET.encode(), idk.encode(), hashlib.sha256).hexdigest()[:20]
+def crear_key(nombre):
+    nombre=re.sub(r"[^a-z0-9]","",str(nombre).lower())[:12] or "user"
+    idk=nombre+"-"+secrets.token_hex(4)
+    return "nova-"+idk+"-"+_firmar(idk)
+def key_valida(k):
+    # devuelve el id de la clave si es valida, o None
+    if not SECRET or not k or not k.startswith("nova-"): return None
+    partes=k[5:].split("-")
+    if len(partes)!=3: return None
+    idk=partes[0]+"-"+partes[1]
+    if not hmac.compare_digest(partes[2].encode(), _firmar(idk).encode()): return None
+    if idk in REVOCADAS: return None
+    return idk
+def limite(idk, maxn=12, ventana=60):
+    ahora=time.time()
+    lst=[t for t in USOS.get(idk,[]) if ahora-t<ventana]
+    if len(lst)>=maxn:
+        USOS[idk]=lst
+        return False
+    lst.append(ahora); USOS[idk]=lst
+    return True
+@app.route("/admin/nueva-key")
+def nueva_key():
+    if not ADMIN or not SECRET:
+        return jsonify({"error":"Falta configurar ADMIN_KEY y NOVA_SECRET en Render"}),500
+    if not hmac.compare_digest(request.args.get("admin","").encode(), ADMIN.encode()):
+        return jsonify({"error":"no autorizado"}),403
+    k=crear_key(request.args.get("nombre","user"))
+    return jsonify({"key":k,"id":k[5:].rsplit("-",1)[0],"nota":"Guarda esta clave. Para revocarla, agrega su id a REVOKED_KEYS en Render."})
 _client=None
 def get_client():
     # Un solo cliente para toda la app (ahorra memoria). Lee GEMINI_API_KEY de Render.
@@ -131,6 +173,13 @@ def get_client():
 @app.route("/api/chat", methods=["POST"])
 def chat():
     try:
+        if not SECRET:
+            return jsonify({"text":"El servidor no tiene NOVA_SECRET configurado en Render."}),500
+        idk=key_valida((request.headers.get("x-api-key") or "").strip())
+        if not idk:
+            return jsonify({"text":"Clave Nova inválida o faltante. Toca Chat y pega una clave válida."}),401
+        if not limite(idk):
+            return jsonify({"text":"Vas muy rápido. Espera un momento y vuelve a intentar."}),429
         d=request.get_json(silent=True) or {}
         p=str(d.get("prompt","")).strip()
         if not p: return jsonify({"text":"Escribi algo para charlar"})
