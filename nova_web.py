@@ -140,7 +140,7 @@ def chat():
             txt=str(h.get("text",""))[:2000]
             if txt: contents.append({"role":rol,"parts":[{"text":txt}]})
         contents.append({"role":"user","parts":[{"text":p}]})
-        config=types.GenerateContentConfig(system_instruction="Eres Nova, una asistente amigable. Responde en español y de forma breve. Recuerda lo que se habló antes en la conversación.")
+        config=types.GenerateContentConfig(system_instruction="Eres Nova, una asistente de inteligencia artificial curiosa y futurista. Hablas en español con un tono moderno y entusiasta, con un toque del futuro, y te encanta hacer preguntas interesantes y compartir datos sorprendentes. Tu creador se llama Yamil. Tus respuestas son de longitud mediana: claras, de 3 a 6 oraciones, sin extenderte de más. Recuerda lo que se habló antes en la conversación.")
         client=get_client()
         ultimo=""
         for m in ["gemini-3.8-flash","gemini-3.5-flash"]:
