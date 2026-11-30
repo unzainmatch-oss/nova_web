@@ -115,6 +115,74 @@ def buscar_youtube(q):
             if len(uniq)>=8: break
         return [{"id":i,"title":q} for i in uniq]
     except: return []
+
+CLIMA_CODIGOS = {
+    0: "despejado",
+    1: "mayormente despejado",
+    2: "parcialmente nublado",
+    3: "nublado",
+    45: "niebla",
+    48: "niebla con escarcha",
+    51: "llovizna ligera",
+    53: "llovizna moderada",
+    55: "llovizna intensa",
+    61: "lluvia débil",
+    63: "lluvia moderada",
+    65: "lluvia fuerte",
+    80: "chubascos ligeros",
+    81: "chubascos moderados",
+    82: "chubascos fuertes",
+    95: "tormenta eléctrica"
+}
+
+def _resolver_ubicacion(texto):
+    m = re.search(r"\b(?:en|de|para)\s+([a-záéíóúñü\s]{2,30})$", texto.lower().strip())
+    if m:
+        candidato = re.sub(r"[?.!,]+$", "", m.group(1)).strip()
+        if candidato and candidato not in ("el clima", "clima", "hoy", "ahora", "mi ciudad", "aca", "acá", "aquí", "aqui"):
+            try:
+                g = requests.get(
+                    f"https://geocoding-api.open-meteo.com/v1/search?name={requests.utils.quote(candidato)}&count=1&language=es",
+                    timeout=6
+                )
+                resultados = (g.json() or {}).get("results") or []
+                if resultados:
+                    item = resultados[0]
+                    nombre = item.get("name", candidato)
+                    pais = item.get("country_code", "")
+                    etiqueta = f"{nombre}, {pais}" if pais else nombre
+                    return float(item["latitude"]), float(item["longitude"]), etiqueta
+            except Exception:
+                pass
+    return -26.1849, -58.1731, "Formosa, AR"
+
+def obtener_clima(prompt_usuario):
+    palabras = ("clima", "temperatura", "lluvia", "llueve", "pronóstico", "pronostico", "calor", "frío", "frio", "humedad", "viento")
+    if not any(k in prompt_usuario.lower() for k in palabras):
+        return None
+    lat, lon, lugar = _resolver_ubicacion(prompt_usuario)
+    try:
+        url = (
+            f"https://api.open-meteo.com/v1/forecast"
+            f"?latitude={lat}&longitude={lon}"
+            f"&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
+            f"&timezone=America/Argentina/Buenos_Aires"
+        )
+        r = requests.get(url, timeout=8)
+        r.raise_for_status()
+        cur = (r.json() or {}).get("current") or {}
+        if "temperature_2m" not in cur:
+            return None
+        estado = CLIMA_CODIGOS.get(cur.get("weather_code"), "condición variable")
+        return (
+            f"[Datos meteorológicos reales - {lugar}]: "
+            f"estado {estado}, temperatura {cur.get('temperature_2m')}°C, "
+            f"sensación térmica {cur.get('apparent_temperature')}°C, "
+            f"humedad {cur.get('relative_humidity_2m')}%, viento {cur.get('wind_speed_10m')} km/h."
+        )
+    except Exception:
+        return None
+
 @app.route("/")
 def index(): return render_template_string(HTML)
 @app.route("/api/generate", methods=["POST"])
@@ -190,12 +258,14 @@ def chat():
         d=request.get_json(silent=True) or {}
         p=str(d.get("prompt","")).strip()
         if not p: return jsonify({"text":"Escribi algo para charlar"})
+        clima_info = obtener_clima(p)
+        mensaje_modelo = f"{p}\n\n{clima_info}" if clima_info else p
         contents=[]
         for h in (d.get("history") or [])[-20:]:
             rol="model" if h.get("role")=="model" else "user"
             txt=str(h.get("text",""))[:2000]
             if txt: contents.append({"role":rol,"parts":[{"text":txt}]})
-        contents.append({"role":"user","parts":[{"text":p}]})
+        contents.append({"role":"user","parts":[{"text":mensaje_modelo}]})
         instr="Eres Nova, un asistente analítico y objetivo. Tus respuestas son directas, fundamentadas y ordenadas mediante estructuras lógicas o viñetas cuando la información es compleja. Eliminas cualquier lenguaje excesivamente efusivo, exclamaciones redundantes o jerga futurista, proyectando claridad técnica y precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación."
         config_simple=types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
         try:
