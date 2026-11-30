@@ -126,7 +126,7 @@ def get_client():
     # Un solo cliente para toda la app (ahorra memoria). Lee GEMINI_API_KEY de Render.
     global _client
     if _client is None:
-        _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=10000))
+        _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=25000))
     return _client
 @app.route("/api/chat", methods=["POST"])
 def chat():
@@ -149,6 +149,11 @@ def chat():
                 return jsonify({"text":r.text or "No pude generar respuesta, intenta de nuevo"})
             except Exception as ex:
                 ultimo=str(ex)
+                # solo probamos el siguiente modelo si este no existe; si fue por lentitud, paramos
+                if "NOT_FOUND" not in ultimo and "404" not in ultimo:
+                    break
+        if "DEADLINE" in ultimo or "timed out" in ultimo.lower():
+            return jsonify({"text":"Estoy tardando mucho en pensar. Intenta de nuevo en unos segundos."})
         return jsonify({"text":"Error: "+ultimo})
     except Exception as ex:
         return jsonify({"text":"Error: "+str(ex)})
