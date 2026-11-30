@@ -1,4 +1,4 @@
-import os, base64, io, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math
+import os, base64, io, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math, ast
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from flask import Flask, request, jsonify, render_template_string
@@ -105,7 +105,6 @@ def analizar_serie_predictiva(prompt_usuario):
     if not any(g in tl for g in gatillos):
         return None
 
-    # Extraer números (enteros o decimales, positivos o negativos)
     tokens = re.findall(r"(?<![a-zA-Z0-9_])-?\d+(?:[.,]\d+)?", prompt_usuario)
     valores = []
     for tok in tokens:
@@ -126,7 +125,6 @@ def analizar_serie_predictiva(prompt_usuario):
     maximo = max(valores)
     desvio = statistics.stdev(valores) if n > 1 else 0.0
 
-    # Regresión lineal simple y = a + b*x para x = 0..n-1
     xs = list(range(n))
     x_mean = statistics.mean(xs)
     y_mean = promedio
@@ -136,13 +134,11 @@ def analizar_serie_predictiva(prompt_usuario):
 
     proyeccion_lineal = [round(intercepto + pendiente * (n + k), 4) for k in range(3)]
 
-    # Suavizamiento exponencial simple (alpha = 0.4)
     alpha = 0.4
     ses = valores[0]
     for v in valores[1:]:
         ses = alpha * v + (1.0 - alpha) * ses
 
-    # Media móvil de ventana 3
     ventana = min(3, n)
     media_movil = round(statistics.mean(valores[-ventana:]), 4)
 
@@ -163,6 +159,160 @@ def analizar_serie_predictiva(prompt_usuario):
         f"suavizamiento_exponencial_siguiente={round(ses, 4)}, "
         f"proyección_lineal_3_pasos={proyeccion_lineal}."
     )
+
+_SANDBOX_NAMES = {
+    "pi": math.pi,
+    "e": math.e,
+    "sqrt": math.sqrt,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "log": math.log,
+    "log10": math.log10,
+    "exp": math.exp,
+    "fabs": math.fabs,
+    "ceil": math.ceil,
+    "floor": math.floor,
+    "mean": statistics.mean,
+    "median": statistics.median,
+    "stdev": statistics.stdev,
+    "pstdev": statistics.pstdev,
+    "variance": statistics.variance,
+    "min": min,
+    "max": max,
+    "abs": abs,
+    "round": round,
+}
+
+_BINOPS = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+    ast.Div: lambda a, b: a / b if b != 0 else float("nan"),
+    ast.FloorDiv: lambda a, b: a // b if b != 0 else float("nan"),
+    ast.Mod: lambda a, b: a % b if b != 0 else float("nan"),
+    ast.Pow: lambda a, b: a ** b,
+}
+
+_UNARYOPS = {
+    ast.UAdd: lambda a: +a,
+    ast.USub: lambda a: -a,
+}
+
+def _eval_ast_node(node, pasos_restantes):
+    if pasos_restantes[0] <= 0:
+        raise ValueError("Límite de pasos del sandbox alcanzado")
+    pasos_restantes[0] -= 1
+
+    if isinstance(node, ast.Expression):
+        return _eval_ast_node(node.body, pasos_restantes)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id in _SANDBOX_NAMES:
+            return _SANDBOX_NAMES[node.id]
+        raise ValueError(f"Símbolo no permitido: {node.id}")
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARYOPS:
+        val = _eval_ast_node(node.operand, pasos_restantes)
+        return _UNARYOPS[type(node.op)](val)
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
+        izq = _eval_ast_node(node.left, pasos_restantes)
+        der = _eval_ast_node(node.right, pasos_restantes)
+        if isinstance(node.op, ast.Pow) and isinstance(der, (int, float)) and abs(der) > 1000:
+            raise ValueError("Exponente fuera de rango seguro")
+        return _BINOPS[type(node.op)](izq, der)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        fn = _SANDBOX_NAMES.get(node.func.id)
+        if not callable(fn):
+            raise ValueError(f"Función no permitida: {node.func.id}")
+        args = [_eval_ast_node(a, pasos_restantes) for a in node.args]
+        return fn(*args)
+    if isinstance(node, (ast.List, ast.Tuple)):
+        if len(node.elts) > 5000:
+            raise ValueError("Lista demasiado larga para el sandbox")
+        elementos = [_eval_ast_node(e, pasos_restantes) for e in node.elts]
+        return elementos if isinstance(node, ast.List) else tuple(elementos)
+    raise ValueError("Construcción no permitida en el sandbox")
+
+def _simular_monte_carlo_seguro(prompt_usuario):
+    tl = prompt_usuario.lower()
+    if not any(k in tl for k in ("simula", "simular", "simulacion", "simulación", "monte carlo")):
+        return None
+
+    m_n = re.search(r"(\d{2,6})\s*(?:veces|iteraciones|simulaciones|muestras|intentos|lanzamientos|casos)", tl)
+    n_iter = int(m_n.group(1)) if m_n else 10000
+    n_iter = max(10, min(n_iter, 50000))
+
+    # Simulación de caminata aleatoria o variable normal/uniforme acotada
+    rng = random.Random(42)
+    inicio_t = time.time()
+    resultados = []
+    es_caminata = any(w in tl for w in ("caminata", "pasos", "trayectoria", "camino"))
+    pasos = 30
+    m_pasos = re.search(r"(\d{1,4})\s*pasos", tl)
+    if m_pasos:
+        pasos = max(2, min(int(m_pasos.group(1)), 500))
+
+    for _ in range(n_iter):
+        if time.time() - inicio_t > 1.5:
+            break
+        if es_caminata:
+            pos = 0.0
+            for _ in range(pasos):
+                pos += rng.choice((-1.0, 1.0))
+            resultados.append(pos)
+        else:
+            resultados.append(rng.gauss(100.0, 15.0))
+
+    if not resultados:
+        return None
+
+    media = statistics.mean(resultados)
+    desvio = statistics.stdev(resultados) if len(resultados) > 1 else 0.0
+    return (
+        f"Sandbox simulación (n={len(resultados)} muestras, modo={'caminata_' + str(pasos) + '_pasos' if es_caminata else 'normal_100_15'}): "
+        f"media={round(media, 4)}, desv_estándar={round(desvio, 4)}, "
+        f"mínimo={round(min(resultados), 4)}, máximo={round(max(resultados), 4)}."
+    )
+
+def ejecutar_sandbox_seguro(prompt_usuario):
+    sim = _simular_monte_carlo_seguro(prompt_usuario)
+    if sim:
+        return sim
+
+    tl = prompt_usuario.lower()
+    if not any(k in tl for k in ("calcula", "calcular", "resuelve", "resolver", "sandbox", "evalúa", "evalua", "fórmula", "formula")):
+        return None
+
+    # Buscar expresión matemática explícita tras ':' o '=' o 'de '
+    candidato = None
+    if ":" in prompt_usuario:
+        candidato = prompt_usuario.split(":", 1)[1].strip()
+    elif "=" in prompt_usuario and not any(op in prompt_usuario for op in ("==", "!=", "<=", ">=")):
+        partes = prompt_usuario.split("=", 1)
+        candidato = partes[1].strip() or partes[0].strip()
+    else:
+        m = re.search(r"(?:calcula(?:r)?|resuelve|resolver|evalua(?:r)?|evalúa(?:r)?|sandbox)\s+(?:la\s+fórmula\s+|la\s+formula\s+|de\s+)?(.+)$", prompt_usuario, flags=re.IGNORECASE)
+        if m:
+            candidato = m.group(1).strip(" ?¿!.")
+
+    if not candidato or len(candidato) > 200:
+        return None
+
+    # Limpiar texto verbal común antes de parsear
+    expr = candidato.replace("^", "**").replace(",", ".")
+    if not re.fullmatch(r"[0-9a-zA-Z_+\-*/().\s*]+", expr):
+        return None
+
+    try:
+        arbol = ast.parse(expr, mode="eval")
+        pasos = [2500]
+        val = _eval_ast_node(arbol, pasos)
+        if isinstance(val, float) and not math.isfinite(val):
+            return "Sandbox cálculo: resultado no finito (división por cero o desborde)."
+        return f"Sandbox cálculo exacto: expresión='{expr}' -> resultado={round(val, 6) if isinstance(val, float) else val}."
+    except Exception as ex:
+        return f"Sandbox cálculo: no se pudo evaluar '{expr}' de forma segura ({type(ex).__name__})."
 
 HTML = """
 <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova V32</title>
@@ -648,6 +798,9 @@ def chat():
             return jsonify(generar_imagen_vikingo(cmd_valor))
 
         extras = [obtener_hora_local()]
+        sandbox_info = ejecutar_sandbox_seguro(p)
+        if sandbox_info:
+            extras.append(sandbox_info)
         serie_info = analizar_serie_predictiva(p)
         if serie_info:
             extras.append(serie_info)
@@ -681,8 +834,8 @@ def chat():
             "precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. "
             "Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación. "
             "Usa la fecha y hora local de Argentina indicada en el mensaje cuando pregunten por la hora o fecha, "
-            "y respeta los resultados de análisis predictivo, notas/recordatorios en SQLite, clima, Wikipedia "
-            "o cotizaciones sin inventar encabezados."
+            "y respeta los resultados del sandbox seguro, análisis predictivo, notas/recordatorios en SQLite, "
+            "clima, Wikipedia o cotizaciones sin inventar encabezados."
         )
         config_simple = types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
         try:
