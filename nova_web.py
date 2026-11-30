@@ -243,7 +243,6 @@ def _simular_monte_carlo_seguro(prompt_usuario):
     n_iter = int(m_n.group(1)) if m_n else 10000
     n_iter = max(10, min(n_iter, 50000))
 
-    # Simulación de caminata aleatoria o variable normal/uniforme acotada
     rng = random.Random(42)
     inicio_t = time.time()
     resultados = []
@@ -284,7 +283,6 @@ def ejecutar_sandbox_seguro(prompt_usuario):
     if not any(k in tl for k in ("calcula", "calcular", "resuelve", "resolver", "sandbox", "evalúa", "evalua", "fórmula", "formula")):
         return None
 
-    # Buscar expresión matemática explícita tras ':' o '=' o 'de '
     candidato = None
     if ":" in prompt_usuario:
         candidato = prompt_usuario.split(":", 1)[1].strip()
@@ -299,7 +297,6 @@ def ejecutar_sandbox_seguro(prompt_usuario):
     if not candidato or len(candidato) > 200:
         return None
 
-    # Limpiar texto verbal común antes de parsear
     expr = candidato.replace("^", "**").replace(",", ".")
     if not re.fullmatch(r"[0-9a-zA-Z_+\-*/().\s*]+", expr):
         return None
@@ -370,6 +367,13 @@ function hora(ts){ const d=new Date(ts); return String(d.getHours()).padStart(2,
 function guardar(){ try{ localStorage.setItem('msgs',JSON.stringify(mensajes.slice(-60))); }catch(e){ try{ mensajes=mensajes.slice(-15); localStorage.setItem('msgs',JSON.stringify(mensajes)); }catch(e2){} } }
 function limpiarTexto(t){
   return String(t || '')
+    .replace(/\\$\\$/g, '')
+    .replace(/\\$/g, '')
+    .replace(/\\\\frac\\{([^{}]+)\\}\\{([^{}]+)\\}/g, '($1 / $2)')
+    .replace(/\\\\sqrt\\{([^{}]+)\\}/g, 'sqrt($1)')
+    .replace(/\\\\text\\{([^{}]+)\\}/g, '$1')
+    .replace(/\\\\[a-zA-Z]+/g, '')
+    .replace(/[{}]/g, '')
     .replace(/\\*\\*(.*?)\\*\\*/g, '$1')
     .replace(/^\\s*\\*\\s+/gm, '• ')
     .replace(/\\*/g, '');
@@ -833,6 +837,8 @@ def chat():
             "excesivamente efusivo, exclamaciones redundantes o jerga futurista, proyectando claridad técnica y "
             "precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. "
             "Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación. "
+            "Nunca uses sintaxis LaTeX ni signos de dolar para formulas; escribe las operaciones en texto plano "
+            "(por ejemplo sqrt(144) = 12 o (10 + 20 + 30) / 3 = 20). "
             "Usa la fecha y hora local de Argentina indicada en el mensaje cuando pregunten por la hora o fecha, "
             "y respeta los resultados del sandbox seguro, análisis predictivo, notas/recordatorios en SQLite, "
             "clima, Wikipedia o cotizaciones sin inventar encabezados."
