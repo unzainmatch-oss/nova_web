@@ -189,7 +189,7 @@ def obtener_clima(prompt_usuario, history=None):
             return None
         estado = CLIMA_CODIGOS.get(cur.get("weather_code"), "condición variable")
         return (
-            f"[DATOS METEOROLÓGICOS EN TIEMPO REAL - {lugar}]: "
+            f"Datos obtenidos desde Open-Meteo para {lugar}: "
             f"estado {estado}, temperatura {cur.get('temperature_2m')}°C, "
             f"sensación térmica {cur.get('apparent_temperature')}°C, "
             f"humedad {cur.get('relative_humidity_2m')}%, viento {cur.get('wind_speed_10m')} km/h."
@@ -297,14 +297,7 @@ def chat():
             return jsonify({"text": "Escribi algo para charlar"})
 
         clima_info = obtener_clima(p, d.get("history"))
-        if clima_info:
-            mensaje_modelo = (
-                f"{p}\n\n"
-                f"[DATOS METEOROLÓGICOS EN TIEMPO REAL - USA ESTOS DATOS PARA RESPONDER]:\n"
-                f"{clima_info}"
-            )
-        else:
-            mensaje_modelo = p
+        mensaje_modelo = f"{p}\n\n{clima_info}" if clima_info else p
 
         contents = []
         for h in (d.get("history") or [])[-20:]:
@@ -320,8 +313,9 @@ def chat():
             "excesivamente efusivo, exclamaciones redundantes o jerga futurista, proyectando claridad técnica y "
             "precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. "
             "Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación. "
-            "Si el mensaje incluye [DATOS METEOROLÓGICOS EN TIEMPO REAL], responde directamente con esos datos exactos "
-            "y nunca digas que no tienes acceso a información meteorológica."
+            "Si el mensaje incluye datos obtenidos desde Open-Meteo, informa esos valores con precisión; si no hay "
+            "datos meteorológicos adjuntos, indica de forma breve que no se pudieron obtener en este momento sin "
+            "inventar encabezados."
         )
         config_simple = types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
         try:
