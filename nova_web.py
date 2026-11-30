@@ -199,9 +199,9 @@ def chat():
         client=get_client()
         ultimo=""
         inicio=time.time()
-        for m in ["gemini-3.5-flash","gemini-3.8-flash","gemini-3.5-flash","gemini-3.8-flash"]:
+        for m in ["gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-3.5-flash","gemini-3.8-flash"]:
             if time.time()-inicio>12: break  # Render corta a los 30 s, no pasarnos
-            for cfg in (config, config_simple):
+            for cfg in ((config_simple,) if "lite" in m else (config, config_simple)):  # los lite ya piensan lo minimo
                 try:
                     r=client.models.generate_content(model=m, contents=contents, config=cfg)
                     return jsonify({"text":r.text or "No pude generar respuesta, intenta de nuevo"})
@@ -212,6 +212,7 @@ def chat():
                     break
             if any(x in ultimo for x in ("UNAVAILABLE","503","RESOURCE_EXHAUSTED","429")):
                 time.sleep(1.5)  # picos de demanda: esperar un poco y reintentar
+        print("NOVA chat ultimo error:", ultimo[:300], flush=True)  # se ve en Logs de Render
         u=ultimo.lower()
         if "unavailable" in u or "503" in u:
             return jsonify({"text":"Los servidores de Gemini están muy ocupados ahora. Intenta de nuevo en un minuto."}),503
