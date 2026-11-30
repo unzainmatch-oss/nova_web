@@ -256,6 +256,86 @@ def obtener_clima(prompt_usuario, history=None):
             return respaldo
         return f"Fallo de conexión con Open-Meteo para {lugar}: {type(ex).__name__}"
 
+_WIKI_CACHE = {}
+
+def obtener_wikipedia(prompt_usuario):
+    t = prompt_usuario.lower().strip()
+    gatillos = ("qué es ", "que es ", "quién es ", "quien es ", "resumen de ", "definición de ", "definicion de ", "wikipedia ")
+    tema = None
+    for g in gatillos:
+        if t.startswith(g):
+            tema = prompt_usuario[len(g):].strip(" ?¿!.")
+            break
+    if not tema:
+        return None
+
+    ahora = time.time()
+    cached = _WIKI_CACHE.get(tema.lower())
+    if cached and (ahora - cached[0]) < 900:
+        return cached[1]
+
+    headers = {"User-Agent": "NovaV32/1.0 (contacto@example.com)"}
+    try:
+        titulo_buscado = tema
+        buscar = requests.get(
+            f"https://es.wikipedia.org/w/api.php?action=opensearch&search={requests.utils.quote(tema)}&limit=1&namespace=0&format=json",
+            timeout=6,
+            headers=headers
+        )
+        if buscar.ok:
+            arr = buscar.json()
+            if isinstance(arr, list) and len(arr) > 1 and arr[1]:
+                titulo_buscado = arr[1][0]
+
+        res = requests.get(
+            f"https://es.wikipedia.org/api/rest_v1/page/summary/{requests.utils.quote(titulo_buscado)}",
+            timeout=7,
+            headers=headers
+        )
+        if not res.ok:
+            return None
+        data = res.json() or {}
+        extracto = (data.get("extract") or "").strip()
+        if not extracto:
+            return None
+        titulo = data.get("title") or titulo_buscado
+        info = f"Datos de Wikipedia ({titulo}): {extracto[:900]}"
+        _WIKI_CACHE[tema.lower()] = (ahora, info)
+        return info
+    except Exception:
+        return None
+
+_DOLAR_CACHE = {"ts": 0, "texto": None}
+
+def obtener_cotizaciones(prompt_usuario):
+    t = prompt_usuario.lower().strip()
+    palabras = ("dólar", "dolar", "cotización", "cotizacion", "tipo de cambio", "blue", "oficial", "tarjeta", "divisa", "moneda")
+    if not any(p in t for p in palabras):
+        return None
+
+    ahora = time.time()
+    if _DOLAR_CACHE["texto"] and (ahora - _DOLAR_CACHE["ts"]) < 180:
+        return _DOLAR_CACHE["texto"]
+
+    try:
+        r = requests.get("https://dolarapi.com/v1/dolares", timeout=7, headers={"User-Agent": "NovaV32/1.0"})
+        r.raise_for_status()
+        items = r.json() or []
+        if not isinstance(items, list) or not items:
+            return None
+        partes = []
+        for it in items[:6]:
+            nombre = it.get("nombre") or it.get("casa") or "Dólar"
+            compra = it.get("compra")
+            venta = it.get("venta")
+            partes.append(f"{nombre}: compra ${compra}, venta ${venta}")
+        texto = "Cotizaciones actuales (DolarApi): " + " | ".join(partes)
+        _DOLAR_CACHE["ts"] = ahora
+        _DOLAR_CACHE["texto"] = texto
+        return texto
+    except Exception:
+        return None
+
 @app.route("/")
 def index():
     return render_template_string(HTML)
@@ -355,8 +435,18 @@ def chat():
         if not p:
             return jsonify({"text": "Escribi algo para charlar"})
 
+        extras = []
         clima_info = obtener_clima(p, d.get("history"))
-        mensaje_modelo = f"{p}\n\n{clima_info}" if clima_info else p
+        if clima_info:
+            extras.append(clima_info)
+        wiki_info = obtener_wikipedia(p)
+        if wiki_info:
+            extras.append(wiki_info)
+        dolar_info = obtener_cotizaciones(p)
+        if dolar_info:
+            extras.append(dolar_info)
+
+        mensaje_modelo = f"{p}\n\n" + "\n".join(extras) if extras else p
 
         contents = []
         for h in (d.get("history") or [])[-20:]:
@@ -372,8 +462,8 @@ def chat():
             "excesivamente efusivo, exclamaciones redundantes o jerga futurista, proyectando claridad técnica y "
             "precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. "
             "Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación. "
-            "Si el mensaje incluye datos obtenidos desde Open-Meteo o wttr.in, informa esos valores con precisión; "
-            "si indica un fallo o HTTPError, reporta ese motivo de forma breve sin inventar encabezados."
+            "Si el mensaje incluye datos adjuntos (clima, Wikipedia o cotizaciones), úsalos con precisión sin "
+            "inventar encabezados."
         )
         config_simple = types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
         try:
