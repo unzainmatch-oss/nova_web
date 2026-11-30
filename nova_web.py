@@ -192,16 +192,25 @@ def chat():
         config=types.GenerateContentConfig(system_instruction="Eres Nova, una asistente de inteligencia artificial curiosa y futurista. Hablas en español con un tono moderno y entusiasta, con un toque del futuro, y te encanta hacer preguntas interesantes y compartir datos sorprendentes. Tu creador se llama Yamil. Tus respuestas son de longitud mediana: claras, de 3 a 6 oraciones, sin extenderte de más. Recuerda lo que se habló antes en la conversación.")
         client=get_client()
         ultimo=""
-        for m in ["gemini-3.5-flash","gemini-3.8-flash"]:
+        inicio=time.time()
+        for m in ["gemini-3.5-flash","gemini-3.8-flash","gemini-3.5-flash","gemini-3.8-flash"]:
+            if time.time()-inicio>12: break  # Render corta a los 30 s, no pasarnos
             try:
                 r=client.models.generate_content(model=m, contents=contents, config=config)
                 return jsonify({"text":r.text or "No pude generar respuesta, intenta de nuevo"})
             except Exception as ex:
                 ultimo=str(ex)
-        if "DEADLINE" in ultimo or "timed out" in ultimo.lower():
-            return jsonify({"text":"Estoy tardando mucho en pensar. Intenta de nuevo en unos segundos."})
-        return jsonify({"text":"Error: "+ultimo})
+                if any(x in ultimo for x in ("UNAVAILABLE","503","RESOURCE_EXHAUSTED","429")):
+                    time.sleep(1.5)  # picos de demanda: esperar un poco y reintentar
+        u=ultimo.lower()
+        if "unavailable" in u or "503" in u:
+            return jsonify({"text":"Los servidores de Gemini están muy ocupados ahora. Intenta de nuevo en un minuto."}),503
+        if "resource_exhausted" in u or "429" in u:
+            return jsonify({"text":"Llegamos al límite gratis de Gemini por ahora. Espera un momento e intenta de nuevo."}),429
+        if "deadline" in u or "timed out" in u:
+            return jsonify({"text":"Estoy tardando mucho en pensar. Intenta de nuevo en unos segundos."}),504
+        return jsonify({"text":"Error: "+ultimo}),500
     except Exception as ex:
-        return jsonify({"text":"Error: "+str(ex)})
+        return jsonify({"text":"Error: "+str(ex)}),500
 if __name__=="__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)))
