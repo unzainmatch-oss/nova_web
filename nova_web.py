@@ -286,7 +286,6 @@ def _normalizar_script_pegado(raw):
     except SyntaxError:
         pass
 
-    # Convertir ';' fuera de cadenas simples en saltos de línea
     partes_semi = re.split(r";(?=(?:[^\"']*[\"'][^\"']*[\"'])*[^\"']*$)", txt)
     expandido = "\n".join(p.strip() for p in partes_semi if p.strip())
 
@@ -312,10 +311,13 @@ def _normalizar_script_pegado(raw):
         lineas_out.append(("    " * nivel_indent) + s)
         if s.endswith(":"):
             nivel_indent += 1
-    candidato = "\n".join(lineas_out)
-    return candidato
+    return "\n".join(lineas_out)
 
 def _extraer_script_python(prompt_usuario):
+    m_prefijo_directo = re.match(r"^(?:py|sandbox)\s*:\s*(.+)$", prompt_usuario.strip(), flags=re.DOTALL | re.IGNORECASE)
+    if m_prefijo_directo:
+        return _normalizar_script_pegado(m_prefijo_directo.group(1))
+
     m_code = re.search(r"```(?:python|py)?\s*(.*?)```", prompt_usuario, flags=re.DOTALL | re.IGNORECASE)
     if m_code:
         return _normalizar_script_pegado(m_code.group(1))
@@ -528,7 +530,12 @@ function limpiarTexto(t){
     .replace(/^\\s*\\*\\s+/gm, '• ')
     .replace(/\\*/g, '');
 }
-function setTool(t){ modo=t; localStorage.setItem('novamodo',t); addMsg('Modo '+t,'bot',null,null,null,null,false); }
+function setTool(t){
+  modo=t;
+  localStorage.setItem('novamodo',t);
+  const aviso = t==='chat' ? 'Modo chat (scripts Python con py: o sandbox:)' : 'Modo '+t;
+  addMsg(aviso,'bot',null,null,null,null,false);
+}
 function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; addMsg('Foto cargada','user',null,null,e.target.result); }; r.readAsDataURL(f); }
 function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="[https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0](https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0)" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
 function prenderYSalir(){ document.getElementById('bulbBtn').classList.add('encendido'); setTimeout(closeCine, 220); }
@@ -951,10 +958,14 @@ def chat():
         if cmd_tipo == "imagen":
             return jsonify(generar_imagen_vikingo(cmd_valor))
 
+        script_directo = ejecutar_script_libre(p)
         extras = [obtener_hora_local()]
-        sandbox_info = ejecutar_sandbox_seguro(p)
-        if sandbox_info:
-            extras.append(sandbox_info)
+        if script_directo:
+            extras.append(script_directo)
+        else:
+            sandbox_info = ejecutar_sandbox_seguro(p)
+            if sandbox_info:
+                extras.append(sandbox_info)
         serie_info = analizar_serie_predictiva(p)
         if serie_info:
             extras.append(serie_info)
@@ -1012,7 +1023,9 @@ def chat():
             for cfg in ((config_simple,) if "lite" in m else (config, config_simple)):
                 try:
                     r = client.models.generate_content(model=m, contents=contents, config=cfg)
-                    return jsonify({"text": r.text or "No pude generar respuesta, intenta de nuevo"})
+                    modelo_txt = r.text or "No pude generar respuesta, intenta de nuevo"
+                    texto_final = f"{script_directo}\n\n{modelo_txt}" if script_directo else modelo_txt
+                    return jsonify({"text": texto_final})
                 except Exception as ex:
                     ultimo = str(ex)
                     if "INVALID_ARGUMENT" in ultimo or "thinking" in ultimo.lower():
@@ -1020,6 +1033,9 @@ def chat():
                     break
             if any(x in ultimo for x in ("UNAVAILABLE", "503", "RESOURCE_EXHAUSTED", "429")):
                 time.sleep(1.5)
+
+        if script_directo:
+            return jsonify({"text": script_directo})
 
         print("NOVA chat ultimo error:", ultimo[:300], flush=True)
         u = ultimo.lower()
