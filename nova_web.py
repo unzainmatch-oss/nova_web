@@ -274,21 +274,64 @@ def _simular_monte_carlo_seguro(prompt_usuario):
         f"mínimo={round(min(resultados), 4)}, máximo={round(max(resultados), 4)}."
     )
 
+def _normalizar_script_pegado(raw):
+    txt = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    txt = re.sub(r"^```(?:python|py)?\s*", "", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\s*```$", "", txt)
+    txt = txt.strip()
+
+    # Si ya compila tal como está, devolverlo directo
+    try:
+        ast.parse(txt, mode="exec")
+        return txt
+    except SyntaxError:
+        pass
+
+    # Si vino pegado en una sola línea (sin saltos de línea), separar sentencias clave
+    if "\n" not in txt:
+        separado = re.sub(
+            r"\s+(?=(?:from\s+\S+\s+import\s+|import\s+|def\s+|class\s+|for\s+|while\s+|if\s+|elif\s+|else:|try:|except\b|finally:|return\b|print\s*\(|[a-zA-Z_][a-zA-Z0-9_]*\s*=))",
+            "\n",
+            txt
+        )
+        # Reconstruir bloques indentados simples tras ':' en una línea
+        lineas_out = []
+        nivel_indent = 0
+        for ln in separado.splitlines():
+            s = ln.strip()
+            if not s:
+                continue
+            if s.startswith(("elif ", "else:", "except", "finally:")):
+                nivel_indent = max(0, nivel_indent - 1)
+            lineas_out.append(("    " * nivel_indent) + s)
+            if s.endswith(":"):
+                nivel_indent += 1
+            elif not s.startswith(("from ", "import ")) and "=" not in s and not s.startswith("print(") and nivel_indent > 0:
+                # Si la expresión cerró un bloque corto de una línea, mantener indentación solo si parece cuerpo
+                pass
+        candidato = "\n".join(lineas_out)
+        try:
+            ast.parse(candidato, mode="exec")
+            return candidato
+        except SyntaxError:
+            return candidato
+
+    return txt
+
 def _extraer_script_python(prompt_usuario):
-    # 1. Bloque de código markdown ```python ... ``` o ``` ... ```
-    m_code = re.search(r"```(?:python|py)?\s*\n(.*?)```", prompt_usuario, flags=re.DOTALL | re.IGNORECASE)
+    m_code = re.search(r"```(?:python|py)?\s*(.*?)```", prompt_usuario, flags=re.DOTALL | re.IGNORECASE)
     if m_code:
-        return m_code.group(1).strip()
+        return _normalizar_script_pegado(m_code.group(1))
 
     tl = prompt_usuario.lower()
     if any(k in tl for k in ("ejecuta este script", "ejecutar este script", "corre este script", "correr este script", "prueba este código", "probar este código", "prueba este codigo", "probar este codigo", "ejecuta python", "script python")):
         if ":" in prompt_usuario:
             tras_dos_puntos = prompt_usuario.split(":", 1)[1].strip()
             if tras_dos_puntos:
-                return tras_dos_puntos
+                return _normalizar_script_pegado(tras_dos_puntos)
         lineas = prompt_usuario.splitlines()
         if len(lineas) > 1:
-            return "\n".join(lineas[1:]).strip()
+            return _normalizar_script_pegado("\n".join(lineas[1:]))
     return None
 
 def ejecutar_script_libre(prompt_usuario, timeout_seg=2.0, max_salida=2500):
@@ -299,7 +342,7 @@ def ejecutar_script_libre(prompt_usuario, timeout_seg=2.0, max_salida=2500):
     try:
         modulo_ast = ast.parse(codigo, mode="exec")
     except SyntaxError as ex:
-        return f"Sandbox script (error de sintaxis en línea {ex.lineno}): {ex.msg}."
+        return f"Sandbox script (error de sintaxis en línea {ex.lineno}): {ex.msg}. Código recibido: {codigo[:300]}"
 
     ultimo_expr = None
     if modulo_ast.body and isinstance(modulo_ast.body[-1], ast.Expr):
