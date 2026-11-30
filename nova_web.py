@@ -202,7 +202,13 @@ async function enviar(){
   }catch(err){ th.remove(); addMsg('El servidor está despertando o tardó mucho. Espera unos segundos y vuelve a intentar.','bot'); }
   archivoBase64=null;
 }
-window.onload=()=>{ try{ localStorage.removeItem('chat'); }catch(e){} mensajes.forEach(m=>addMsg((m.text||'')+(m.hasImg?'  📷 (imagen)':''),m.who,m.videoId||null,m.videos||null,null,m.ts,false)); }
+window.onload=()=>{
+  try{ localStorage.removeItem('chat'); }catch(e){}
+  if(mensajes.length===0){
+    addMsg('Hola señor, como esta hoy','bot',null,null,null,null,false);
+  }
+  mensajes.forEach(m=>addMsg((m.text||'')+(m.hasImg?'  📷 (imagen)':''),m.who,m.videoId||null,m.videos||null,null,m.ts,false));
+};
 </script></body></html>
 """
 
@@ -246,30 +252,36 @@ def detectar_comando_chat(prompt):
     t = prompt.strip()
     tl = t.lower()
 
-    # Link directo de YouTube o comando explícito de YouTube
     m_url = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", t)
     if m_url:
         return ("youtube", m_url.group(1))
 
-    patrones_yt = (
-        r"^(?:busca(?:r)?\s+(?:en\s+)?youtube(?:\s+(?:videos?\s+(?:de|sobre)|de|sobre))?|youtube(?:\s+(?:videos?\s+(?:de|sobre)|de|sobre))?|pon(?:er)?\s+(?:un\s+)?video(?:\s+(?:de|sobre))?|reproduce\s+(?:un\s+)?video(?:\s+(?:de|sobre))?)\s+(.+)$",
-    )
-    for pat in patrones_yt:
-        m = re.match(pat, tl)
-        if m and m.group(1).strip():
-            return ("youtube", m.group(1).strip())
+    if "youtube" in tl or "un video" in tl or "videos de" in tl or "video de" in tl:
+        limpio = re.sub(
+            r"^(?:puedes\s+|podés\s+|podes\s+|me\s+puedes\s+|me\s+podés\s+|por\s+favor\s+)*"
+            r"(?:busca(?:r)?\s+(?:en\s+)?youtube(?:\s+(?:a|los\s+videos?\s+(?:de|sobre)|videos?\s+(?:de|sobre)|de|sobre))?|"
+            r"youtube(?:\s+(?:a|videos?\s+(?:de|sobre)|de|sobre))?|"
+            r"pon(?:er)?\s+(?:un\s+)?video(?:\s+(?:de|sobre))?|"
+            r"busca(?:r)?\s+(?:un\s+)?video(?:\s+(?:de|sobre))?)",
+            "",
+            tl
+        ).strip(" ?¿!.")
+        limpio = limpio.replace(" en youtube", "").strip()
+        if limpio:
+            return ("youtube", limpio)
 
-    # Comando de generación de imagen
-    patrones_img = (
-        r"^(?:genera(?:r)?\s+(?:una\s+)?imagen(?:\s+(?:de|con|sobre))?|crea(?:r)?\s+(?:una\s+)?imagen(?:\s+(?:de|con|sobre))?|dibuja(?:r)?(?:\s+(?:un|una|a))?|imagen\s+(?:de|con|sobre)|vikingo(?:\s+(?:de|con|sobre))?)\s+(.+)$",
-    )
-    for pat in patrones_img:
-        m = re.match(pat, tl)
-        if m and m.group(1).strip():
-            return ("imagen", m.group(1).strip())
-
-    if tl in ("vikingo", "genera un vikingo", "crea un vikingo", "dibuja un vikingo"):
-        return ("imagen", "vikingo")
+    if any(k in tl for k in ("genera una imagen", "generá una imagen", "crea una imagen", "creá una imagen", "dibuja ", "dibujá ", "imagen de ", "vikingo")):
+        limpio_img = re.sub(
+            r"^(?:puedes\s+|podés\s+|por\s+favor\s+)*"
+            r"(?:genera(?:r)?\s+(?:una\s+)?imagen(?:\s+(?:de|con|sobre))?|"
+            r"crea(?:r)?\s+(?:una\s+)?imagen(?:\s+(?:de|con|sobre))?|"
+            r"dibuja(?:r)?(?:\s+(?:un|una|a))?|"
+            r"imagen\s+(?:de|con|sobre)|"
+            r"vikingo(?:\s+(?:de|con|sobre))?)",
+            "",
+            tl
+        ).strip(" ?¿!.")
+        return ("imagen", limpio_img or "vikingo")
 
     return (None, None)
 
