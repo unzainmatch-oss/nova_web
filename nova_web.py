@@ -189,19 +189,29 @@ def chat():
             txt=str(h.get("text",""))[:2000]
             if txt: contents.append({"role":rol,"parts":[{"text":txt}]})
         contents.append({"role":"user","parts":[{"text":p}]})
-        config=types.GenerateContentConfig(system_instruction="Eres Nova, una asistente de inteligencia artificial curiosa y futurista. Hablas en español con un tono moderno y entusiasta, con un toque del futuro, y te encanta hacer preguntas interesantes y compartir datos sorprendentes. Tu creador se llama Yamil. Tus respuestas son de longitud mediana: claras, de 3 a 6 oraciones, sin extenderte de más. Recuerda lo que se habló antes en la conversación.")
+        instr="Eres Nova, una asistente de inteligencia artificial curiosa y futurista. Hablas en español con un tono moderno y entusiasta, con un toque del futuro, y te encanta hacer preguntas interesantes y compartir datos sorprendentes. Tu creador se llama Yamil. Tus respuestas son de longitud mediana: claras, de 3 a 6 oraciones, sin extenderte de más. Recuerda lo que se habló antes en la conversación."
+        config_simple=types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
+        try:
+            # pensar poco = respuestas mas rapidas (soportado por gemini 3.5 y 3.8 flash)
+            config=types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024, thinking_config=types.ThinkingConfig(thinking_level="LOW"))
+        except Exception:
+            config=config_simple
         client=get_client()
         ultimo=""
         inicio=time.time()
         for m in ["gemini-3.5-flash","gemini-3.8-flash","gemini-3.5-flash","gemini-3.8-flash"]:
             if time.time()-inicio>12: break  # Render corta a los 30 s, no pasarnos
-            try:
-                r=client.models.generate_content(model=m, contents=contents, config=config)
-                return jsonify({"text":r.text or "No pude generar respuesta, intenta de nuevo"})
-            except Exception as ex:
-                ultimo=str(ex)
-                if any(x in ultimo for x in ("UNAVAILABLE","503","RESOURCE_EXHAUSTED","429")):
-                    time.sleep(1.5)  # picos de demanda: esperar un poco y reintentar
+            for cfg in (config, config_simple):
+                try:
+                    r=client.models.generate_content(model=m, contents=contents, config=cfg)
+                    return jsonify({"text":r.text or "No pude generar respuesta, intenta de nuevo"})
+                except Exception as ex:
+                    ultimo=str(ex)
+                    if "INVALID_ARGUMENT" in ultimo or "thinking" in ultimo.lower():
+                        continue  # este modelo no acepta esa configuracion: probar sin ella
+                    break
+            if any(x in ultimo for x in ("UNAVAILABLE","503","RESOURCE_EXHAUSTED","429")):
+                time.sleep(1.5)  # picos de demanda: esperar un poco y reintentar
         u=ultimo.lower()
         if "unavailable" in u or "503" in u:
             return jsonify({"text":"Los servidores de Gemini están muy ocupados ahora. Intenta de nuevo en un minuto."}),503
