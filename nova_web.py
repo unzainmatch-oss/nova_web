@@ -1,16 +1,22 @@
 import os
 import sqlite3
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from flask import Flask, request, jsonify, render_template_string
 from google import genai
 from google.genai import types
 
 app = Flask(__name__)
 
-# Asegúrate de tener la variable de entorno GEMINI_API_KEY configurada
+# Asegúrate de tener GEMINI_API_KEY configurada en las variables de entorno de Render
 client = genai.Client()
 
-# Configuración de base de datos SQLite para un guardado persistente
+# Zona horaria de Argentina (-03:00)
+ZONA_HORARIA = ZoneInfo("America/Argentina/Buenos_Aires")
+
+def obtener_hora():
+    return datetime.now(ZONA_HORARIA).strftime('%H:%M')
+
 def init_db():
     conn = sqlite3.connect('chat.db')
     cursor = conn.cursor()
@@ -38,6 +44,8 @@ HTML = """
 body { background: #121212; color: #e0e0e0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
 .header { padding: 15px; background: #1f1f1f; border-bottom: 1px solid #333; display: flex; justify-content: space-between; align-items: center; }
 .header b { color: #ffffff; font-size: 1.1rem; }
+.clear-btn { background: #333; color: #ccc; padding: 6px 12px; font-size: 0.8rem; border-radius: 6px; border: 1px solid #444; cursor: pointer; }
+.clear-btn:hover { background: #444; color: #fff; }
 .chat { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .msg { max-width: 75%; padding: 10px 14px 22px 14px; border-radius: 8px; position: relative; font-size: 0.95rem; line-height: 1.4; word-wrap: break-word; white-space: pre-wrap; }
 .user { background: #005c4b; color: #fff; align-self: flex-end; border-top-right-radius: 0; }
@@ -45,19 +53,20 @@ body { background: #121212; color: #e0e0e0; font-family: -apple-system, BlinkMac
 .timestamp { font-size: 0.7rem; color: #8696a0; position: absolute; bottom: 4px; right: 8px; }
 .input-area { padding: 12px; background: #1f1f1f; display: flex; gap: 10px; border-top: 1px solid #333; }
 input { flex: 1; padding: 10px 14px; background: #2a2a2a; border: 1px solid #444; color: white; border-radius: 6px; outline: none; font-size: 0.95rem; }
-button { padding: 10px 20px; background: #00a884; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
-button:hover { background: #008f72; }
-button:disabled { background: #444; cursor: not-allowed; }
+.send-btn { padding: 10px 20px; background: #00a884; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
+.send-btn:hover { background: #008f72; }
+.send-btn:disabled { background: #444; cursor: not-allowed; }
 </style>
 </head>
 <body>
 <div class="header">
     <b>Nova - Asistente Analítico</b>
+    <button class="clear-btn" onclick="limpiarHistorial()">Limpiar chat</button>
 </div>
 <div class="chat" id="chat"></div>
 <div class="input-area">
     <input type="text" id="userInput" placeholder="Escriba su mensaje..." autofocus onkeypress="if(event.key === 'Enter') enviarMensaje()">
-    <button id="sendBtn" onclick="enviarMensaje()">Enviar</button>
+    <button class="send-btn" id="sendBtn" onclick="enviarMensaje()">Enviar</button>
 </div>
 
 <script>
@@ -71,12 +80,17 @@ async function cargarHistorial() {
     });
 }
 
+async function limpiarHistorial() {
+    if (!confirm('¿Borrar todo el historial de mensajes?')) return;
+    await fetch('/limpiar', { method: 'POST' });
+    document.getElementById('chat').innerHTML = '';
+}
+
 function agregarBurbuja(sender, text, timestamp) {
     let chat = document.getElementById('chat');
     let div = document.createElement('div');
     div.className = `msg ${sender}`;
     
-    // Usar textContent evita inyección HTML (XSS) en los mensajes
     let textNode = document.createTextNode(text);
     let timeSpan = document.createElement('span');
     timeSpan.className = 'timestamp';
@@ -137,18 +151,25 @@ def historial():
     conn.close()
     return jsonify([{'sender': r[0], 'text': r[1], 'timestamp': r[2]} for r in rows])
 
+@app.route('/limpiar', methods=['POST'])
+def limpiar():
+    conn = sqlite3.connect('chat.db')
+    cursor = conn.cursor()
+    cursor.execute('DELETE FROM messages')
+    conn.commit()
+    conn.close()
+    return jsonify({'status': 'ok'})
+
 @app.route('/chat', methods=['POST'])
 def chat():
     user_msg = request.json.get('message', '')
-    now = datetime.now().strftime('%H:%M')
+    now = obtener_hora()
 
     conn = sqlite3.connect('chat.db')
     cursor = conn.cursor()
 
-    # Guardar mensaje del usuario
     cursor.execute('INSERT INTO messages (sender, text, timestamp) VALUES (?, ?, ?)', ('user', user_msg, now))
     
-    # Recuperar últimos 20 mensajes para darle memoria contextual al modelo
     cursor.execute('SELECT sender, text FROM messages ORDER BY id DESC LIMIT 20')
     recent_rows = reversed(cursor.fetchall())
     
@@ -159,7 +180,7 @@ def chat():
 
     try:
         response = client.models.generate_content(
-            model='gemini-2.5-flash',
+            model='gemini-3.8-flash',
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction="Eres Nova, un asistente ejecutivo y analítico. Responde de forma clara, precisa y profesional."
@@ -169,7 +190,7 @@ def chat():
     except Exception as e:
         bot_reply = f"Error al consultar el modelo: {str(e)}"
 
-    reply_time = datetime.now().strftime('%H:%M')
+    reply_time = obtener_hora()
     cursor.execute('INSERT INTO messages (sender, text, timestamp) VALUES (?, ?, ?)', ('bot', bot_reply, reply_time))
     conn.commit()
     conn.close()
@@ -177,4 +198,5 @@ def chat():
     return jsonify({'reply': bot_reply, 'timestamp': reply_time})
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port)
