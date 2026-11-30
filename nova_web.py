@@ -1,4 +1,4 @@
-import os, base64, io, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math, ast
+import os, base64, io, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math, ast, threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from flask import Flask, request, jsonify, render_template_string
@@ -274,7 +274,101 @@ def _simular_monte_carlo_seguro(prompt_usuario):
         f"mínimo={round(min(resultados), 4)}, máximo={round(max(resultados), 4)}."
     )
 
+def _extraer_script_python(prompt_usuario):
+    # 1. Bloque de código markdown ```python ... ``` o ``` ... ```
+    m_code = re.search(r"```(?:python|py)?\s*\n(.*?)```", prompt_usuario, flags=re.DOTALL | re.IGNORECASE)
+    if m_code:
+        return m_code.group(1).strip()
+
+    tl = prompt_usuario.lower()
+    if any(k in tl for k in ("ejecuta este script", "ejecutar este script", "corre este script", "correr este script", "prueba este código", "probar este código", "prueba este codigo", "probar este codigo", "ejecuta python", "script python")):
+        if ":" in prompt_usuario:
+            tras_dos_puntos = prompt_usuario.split(":", 1)[1].strip()
+            if tras_dos_puntos:
+                return tras_dos_puntos
+        lineas = prompt_usuario.splitlines()
+        if len(lineas) > 1:
+            return "\n".join(lineas[1:]).strip()
+    return None
+
+def ejecutar_script_libre(prompt_usuario, timeout_seg=2.0, max_salida=2500):
+    codigo = _extraer_script_python(prompt_usuario)
+    if not codigo:
+        return None
+
+    try:
+        modulo_ast = ast.parse(codigo, mode="exec")
+    except SyntaxError as ex:
+        return f"Sandbox script (error de sintaxis en línea {ex.lineno}): {ex.msg}."
+
+    ultimo_expr = None
+    if modulo_ast.body and isinstance(modulo_ast.body[-1], ast.Expr):
+        ultimo_expr = ast.Expression(body=modulo_ast.body.pop().value)
+        ast.fix_missing_locations(ultimo_expr)
+    ast.fix_missing_locations(modulo_ast)
+
+    buf = io.StringIO()
+    entorno = {"__builtins__": __builtins__}
+    estado = {"valor_final": None, "error": None, "terminado": False}
+
+    def _correr():
+        old_out = None
+        try:
+            import sys
+            old_out = sys.stdout
+            sys.stdout = buf
+            exec(compile(modulo_ast, "<sandbox_nova>", "exec"), entorno)
+            if ultimo_expr is not None:
+                estado["valor_final"] = eval(compile(ultimo_expr, "<sandbox_nova_expr>", "eval"), entorno)
+            estado["terminado"] = True
+        except Exception as ex:
+            estado["error"] = f"{type(ex).__name__}: {ex}"
+            estado["terminado"] = True
+        finally:
+            if old_out is not None:
+                try:
+                    import sys
+                    sys.stdout = old_out
+                except Exception:
+                    pass
+
+    hilo = threading.Thread(target=_correr, daemon=True)
+    hilo.start()
+    hilo.join(timeout=timeout_seg)
+
+    salida = buf.getvalue()
+    if len(salida) > max_salida:
+        salida = salida[:max_salida] + "\n...[salida truncada por límite de caracteres]"
+
+    if not estado["terminado"]:
+        msg = f"Sandbox script: tiempo límite de {timeout_seg}s excedido (posible bucle largo o bloqueo)."
+        if salida.strip():
+            msg += f"\nSalida parcial:\n{salida.strip()}"
+        return msg
+
+    if estado["error"]:
+        msg = f"Sandbox script error ({estado['error']})."
+        if salida.strip():
+            msg += f"\nSalida previa:\n{salida.strip()}"
+        return msg
+
+    partes = ["Sandbox script ejecutado (importaciones libres, límite 2s):"]
+    if salida.strip():
+        partes.append(f"Salida:\n{salida.strip()}")
+    if estado["valor_final"] is not None:
+        val_str = str(estado["valor_final"])
+        if len(val_str) > 800:
+            val_str = val_str[:800] + "..."
+        partes.append(f"Resultado final: {val_str}")
+    if len(partes) == 1:
+        partes.append("Ejecutado sin salida impresa ni valor de retorno.")
+    return "\n".join(partes)
+
 def ejecutar_sandbox_seguro(prompt_usuario):
+    script_res = ejecutar_script_libre(prompt_usuario)
+    if script_res:
+        return script_res
+
     sim = _simular_monte_carlo_seguro(prompt_usuario)
     if sim:
         return sim
