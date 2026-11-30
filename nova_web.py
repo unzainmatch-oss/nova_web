@@ -98,14 +98,20 @@ def youtube():
 def chat():
     p=request.json.get("prompt","").strip()
     if not p: return jsonify({"text":"Escribi algo para charlar"})
+    ultimo=""
     try:
-        client=genai.Client()  # lee GEMINI_API_KEY de Render
-        r=client.models.generate_content(
-            model="gemini-flash-latest",
-            contents="Eres Nova, una asistente amigable. Responde en español y de forma breve. "+p,
-        )
-        return jsonify({"text":r.text})
+        client=genai.Client(http_options={"api_version":"v1beta"})  # lee GEMINI_API_KEY de Render
     except Exception as ex:
-        return jsonify({"text":"Error: "+str(ex)})
+        return jsonify({"text":"Error con la clave: "+str(ex)})
+    for m in ["gemini-flash-latest","gemini-3.5-flash","gemini-2.5-flash"]:
+        try:
+            r=client.models.generate_content(
+                model=m,
+                contents="Eres Nova, una asistente amigable. Responde en español y de forma breve. "+p,
+            )
+            return jsonify({"text":r.text})
+        except Exception as ex:
+            ultimo=str(ex)
+    return jsonify({"text":"Error: "+ultimo})
 if __name__=="__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)))
