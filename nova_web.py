@@ -139,6 +139,9 @@ CLIMA_CODIGOS = {
     95: "tormenta eléctrica"
 }
 
+_CLIMA_CACHE = {}
+CACHE_TTL_SEGUNDOS = 600  # 10 minutos
+
 def _resolver_ubicacion(texto):
     m = re.search(r"\b(?:en|de|para)\s+([a-záéíóúñü\s]{2,30})$", texto.lower().strip())
     if m:
@@ -161,6 +164,28 @@ def _resolver_ubicacion(texto):
                 pass
     return -26.1849, -58.1731, "Formosa, AR"
 
+def _clima_respaldo_wttr(lugar):
+    try:
+        ciudad = lugar.split(",")[0].strip()
+        url = f"https://wttr.in/{requests.utils.quote(ciudad)}?format=j1"
+        r = requests.get(url, timeout=8, headers={"User-Agent": "Mozilla/5.0 (compatible; NovaV32/1.0)"})
+        r.raise_for_status()
+        cur = ((r.json() or {}).get("current_condition") or [{}])[0]
+        desc = (((cur.get("lang_es") or cur.get("weatherDesc") or [{}])[0]).get("value")) or "condición variable"
+        temp = cur.get("temp_C")
+        sens = cur.get("FeelsLikeC")
+        hum = cur.get("humidity")
+        viento = cur.get("windspeedKmph")
+        if temp is None:
+            return None
+        return (
+            f"Datos obtenidos desde wttr.in (respaldo) para {lugar}: "
+            f"estado {desc}, temperatura {temp}°C, sensación térmica {sens}°C, "
+            f"humedad {hum}%, viento {viento} km/h."
+        )
+    except Exception:
+        return None
+
 def obtener_clima(prompt_usuario, history=None):
     palabras = ("clima", "temperatura", "lluvia", "llueve", "pronóstico", "pronostico", "calor", "frío", "frio", "humedad", "viento")
     texto_lower = prompt_usuario.lower().strip()
@@ -180,6 +205,11 @@ def obtener_clima(prompt_usuario, history=None):
     else:
         lat, lon, lugar = _resolver_ubicacion(prompt_usuario)
 
+    ahora = time.time()
+    cached = _CLIMA_CACHE.get(lugar)
+    if cached and (ahora - cached[0]) < CACHE_TTL_SEGUNDOS:
+        return cached[1]
+
     try:
         url = (
             f"https://api.open-meteo.com/v1/forecast"
@@ -191,18 +221,32 @@ def obtener_clima(prompt_usuario, history=None):
         r.raise_for_status()
         cur = (r.json() or {}).get("current") or {}
         if "temperature_2m" not in cur:
+            respaldo = _clima_respaldo_wttr(lugar)
+            if respaldo:
+                _CLIMA_CACHE[lugar] = (ahora, respaldo)
+                return respaldo
             return f"Error al leer campos de clima de Open-Meteo para {lugar}."
         estado = CLIMA_CODIGOS.get(cur.get("weather_code"), "condición variable")
-        return (
+        texto_clima = (
             f"Datos obtenidos desde Open-Meteo para {lugar}: "
             f"estado {estado}, temperatura {cur.get('temperature_2m')}°C, "
             f"sensación térmica {cur.get('apparent_temperature')}°C, "
             f"humedad {cur.get('relative_humidity_2m')}%, viento {cur.get('wind_speed_10m')} km/h."
         )
+        _CLIMA_CACHE[lugar] = (ahora, texto_clima)
+        return texto_clima
     except requests.HTTPError as ex:
         code = ex.response.status_code if ex.response is not None else "?"
-        return f"Open-Meteo devolvió HTTPError {code} para {lugar}."
+        respaldo = _clima_respaldo_wttr(lugar)
+        if respaldo:
+            _CLIMA_CACHE[lugar] = (ahora, respaldo)
+            return respaldo
+        return f"Open-Meteo devolvió HTTPError {code} para {lugar} y el respaldo no respondió."
     except Exception as ex:
+        respaldo = _clima_respaldo_wttr(lugar)
+        if respaldo:
+            _CLIMA_CACHE[lugar] = (ahora, respaldo)
+            return respaldo
         return f"Fallo de conexión con Open-Meteo para {lugar}: {type(ex).__name__}"
 
 @app.route("/")
@@ -321,8 +365,8 @@ def chat():
             "excesivamente efusivo, exclamaciones redundantes o jerga futurista, proyectando claridad técnica y "
             "precisión conceptual. Mantienes respuestas de longitud mediana: completas pero sin relleno argumental. "
             "Tu creador se llama Yamil y recuerdas lo hablado previamente en la conversación. "
-            "Si el mensaje incluye datos obtenidos desde Open-Meteo, informa esos valores con precisión; si indica "
-            "un HTTPError o fallo de conexión, reporta ese código o motivo de forma breve sin inventar encabezados."
+            "Si el mensaje incluye datos obtenidos desde Open-Meteo o wttr.in, informa esos valores con precisión; "
+            "si indica un fallo o HTTPError, reporta ese motivo de forma breve sin inventar encabezados."
         )
         config_simple = types.GenerateContentConfig(system_instruction=instr, max_output_tokens=1024)
         try:
