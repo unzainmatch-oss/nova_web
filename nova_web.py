@@ -38,7 +38,6 @@ def gestionar_notas(prompt_usuario, usuario_id):
     t = prompt_usuario.strip()
     tl = t.lower()
 
-    # Guardar nota o recordatorio
     patrones_guardar = (
         r"^(?:anota|anotá|guarda|guardá|recuérdame|recuerdame|recordame|recordá|crea una nota|agrega una nota)\s+(?:que\s+)?(.+)$",
         r"^(?:nota|recordatorio)\s*:\s*(.+)$"
@@ -61,7 +60,6 @@ def gestionar_notas(prompt_usuario, usuario_id):
                     conn.close()
                 return f"Nota guardada en SQLite con ID #{nid}: '{texto_nota}' ({ahora_str})."
 
-    # Borrar una nota por número/ID
     m_borrar_id = re.match(r"^(?:borra|borrá|elimina|eliminá|quita|quitá)\s+(?:la\s+)?nota\s+#?(\d+)$", tl)
     if m_borrar_id:
         nid = int(m_borrar_id.group(1))
@@ -76,7 +74,6 @@ def gestionar_notas(prompt_usuario, usuario_id):
             return f"Nota #{nid} eliminada."
         return f"No se encontró la nota #{nid} para tu clave."
 
-    # Borrar todas las notas
     if any(k in tl for k in ("borra mis notas", "borrá mis notas", "elimina mis notas", "eliminá mis notas", "limpia mis notas")):
         conn = sqlite3.connect(DB_PATH)
         try:
@@ -86,7 +83,6 @@ def gestionar_notas(prompt_usuario, usuario_id):
             conn.close()
         return "Todas tus notas y recordatorios guardados fueron eliminados."
 
-    # Listar / leer notas
     if any(k in tl for k in ("mis notas", "mis recordatorios", "qué notas tengo", "que notas tengo", "lee mis notas", "ver notas", "ver recordatorios")):
         conn = sqlite3.connect(DB_PATH)
         try:
@@ -223,6 +219,59 @@ def buscar_youtube(q):
         return [{"id":i,"title":q} for i in uniq]
     except:
         return []
+
+def generar_imagen_vikingo(p):
+    prompt_img = (p or "vikingo").strip() or "vikingo"
+    try:
+        url = f"https://image.pollinations.ai/prompt/{requests.utils.quote(prompt_img+', viking cinematic')}?width=768&height=1024&seed={random.randint(1,9999999)}&model=flux&nologo=true"
+        r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+        if r.status_code == 200 and len(r.content) > 5000:
+            b64 = f"data:image/jpeg;base64,{base64.b64encode(r.content).decode()}"
+            return {"text": f"Vikingo: {prompt_img}", "image": b64}
+    except Exception:
+        pass
+    return {"text": f"Vikingo: {prompt_img}", "image": None}
+
+def resolver_youtube_desde_prompt(prompt):
+    m = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", prompt)
+    if m:
+        return {"text": "Reproduciendo", "videoId": m.group(1)}
+    if prompt.strip() != "":
+        res = buscar_youtube(prompt)
+        if res:
+            return {"text": f"{len(res)} videos", "videos": res}
+    return {"text": "Escribi que buscar"}
+
+def detectar_comando_chat(prompt):
+    t = prompt.strip()
+    tl = t.lower()
+
+    # Link directo de YouTube o comando explícito de YouTube
+    m_url = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", t)
+    if m_url:
+        return ("youtube", m_url.group(1))
+
+    patrones_yt = (
+        r"^(?:busca(?:r)?\s+(?:en\s+)?youtube(?:\s+(?:videos?\s+(?:de|sobre)|de|sobre))?|youtube(?:\s+(?:videos?\s+(?:de|sobre)|de|sobre))?|pon(?:er)?\s+(?:un\s+)?video(?:\s+(?:de|sobre))?|reproduce\s+(?:un\s+)?video(?:\s+(?:de|sobre))?)\s+(.+)$",
+    )
+    for pat in patrones_yt:
+        m = re.match(pat, tl)
+        if m and m.group(1).strip():
+            return ("youtube", m.group(1).strip())
+
+    # Comando de generación de imagen
+    patrones_img = (
+        r"^(?:genera(?:r)?\s+(?:una\s+)?imagen(?:\s+(?:de|con|sobre))?|crea(?:r)?\s+(?:una\s+)?imagen(?:\s+(?:de|con|sobre))?|dibuja(?:r)?(?:\s+(?:un|una|a))?|imagen\s+(?:de|con|sobre)|vikingo(?:\s+(?:de|con|sobre))?)\s+(.+)$",
+    )
+    for pat in patrones_img:
+        m = re.match(pat, tl)
+        if m and m.group(1).strip():
+            return ("imagen", m.group(1).strip())
+
+    if tl in ("vikingo", "genera un vikingo", "crea un vikingo", "dibuja un vikingo"):
+        return ("imagen", "vikingo")
+
+    return (None, None)
 
 CLIMA_CODIGOS = {
     0: "despejado",
@@ -440,29 +489,12 @@ def index():
 @app.route("/api/generate", methods=["POST"])
 def gen():
     d = request.get_json(silent=True) or {}
-    p = d.get("prompt", "vikingo")
-    try:
-        url = f"https://image.pollinations.ai/prompt/{requests.utils.quote(p+', viking cinematic')}?width=768&height=1024&seed={random.randint(1,9999999)}&model=flux&nologo=true"
-        r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
-        if r.status_code == 200 and len(r.content) > 5000:
-            b64 = f"data:image/jpeg;base64,{base64.b64encode(r.content).decode()}"
-            return jsonify({"text": f"Vikingo: {p}", "image": b64})
-    except:
-        pass
-    return jsonify({"text": f"Vikingo: {p}", "image": None})
+    return jsonify(generar_imagen_vikingo(d.get("prompt", "vikingo")))
 
 @app.route("/api/youtube", methods=["POST"])
 def youtube():
     d = request.get_json(silent=True) or {}
-    prompt = d.get("prompt", "")
-    m = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", prompt)
-    if m:
-        return jsonify({"text": "Reproduciendo", "videoId": m.group(1)})
-    if prompt.strip() != "":
-        res = buscar_youtube(prompt)
-        if res:
-            return jsonify({"text": f"{len(res)} videos", "videos": res})
-    return jsonify({"text": "Escribi que buscar"})
+    return jsonify(resolver_youtube_desde_prompt(d.get("prompt", "")))
 
 SECRET = os.environ.get("NOVA_SECRET", "")
 ADMIN = os.environ.get("ADMIN_KEY", "")
@@ -531,6 +563,12 @@ def chat():
         p = str(d.get("prompt", "")).strip()
         if not p:
             return jsonify({"text": "Escribi algo para charlar"})
+
+        cmd_tipo, cmd_valor = detectar_comando_chat(p)
+        if cmd_tipo == "youtube":
+            return jsonify(resolver_youtube_desde_prompt(cmd_valor))
+        if cmd_tipo == "imagen":
+            return jsonify(generar_imagen_vikingo(cmd_valor))
 
         extras = [obtener_hora_local()]
         notas_info = gestionar_notas(p, idk)
