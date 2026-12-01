@@ -592,14 +592,19 @@ function toggleEscucha(){ if(escuchando && reconocedor){ reconocedor.stop(); ret
 document.getElementById('vozBtn').innerText=vozOn?'🔊':'🔇';
 actualizarManos();
 
-// FIX TECLADO: sube la barra de escribir por encima del teclado
+// FIX TECLADO: la barra se ubica justo al borde inferior de la parte visible (funciona en Chrome y Firefox)
 (function(){
   const vv=window.visualViewport, bar=document.querySelector('.bar'), txt=document.getElementById('txt');
   if(!vv||!bar) return;
-  function ajustar(){ const solape=window.innerHeight-vv.height-vv.offsetTop; bar.style.bottom=Math.max(0,solape)+'px'; }
+  function ajustar(){ bar.style.bottom='auto'; bar.style.top=(vv.offsetTop+vv.height-bar.offsetHeight)+'px'; }
   vv.addEventListener('resize',()=>{ ajustar(); window.scrollTo(0,document.body.scrollHeight); });
   vv.addEventListener('scroll',ajustar);
-  if(txt) txt.addEventListener('focus',()=>{ setTimeout(()=>{ ajustar(); window.scrollTo(0,document.body.scrollHeight); },300); });
+  window.addEventListener('scroll',ajustar); window.addEventListener('resize',ajustar);
+  if(txt){
+    txt.addEventListener('focus',()=>{ [100,300,700].forEach(ms=>setTimeout(()=>{ ajustar(); window.scrollTo(0,document.body.scrollHeight); },ms)); });
+    txt.addEventListener('blur',()=>setTimeout(ajustar,250));
+  }
+  ajustar();
 })();
 window.onload=()=>{
   if(mensajes.length===0){ addMsg('Hola señor, como esta hoy','bot',null,null,null,null,false); }
@@ -741,7 +746,7 @@ INSTRUCCION=(
     "Nunca firmes ni agregues nombres al final de una respuesta. "
     "Solo si te preguntan quién te creó, respondé que fue Yamil. "
     "Cada mensaje puede traer un bloque [DATOS EN TIEMPO REAL] con la hora, el clima, el dólar, noticias, notas, listas, recordatorios o cálculos ya consultados por el sistema. "
-    "Usá esos datos para responder y NUNCA digas que no tenés acceso a internet ni a datos en tiempo real. "
+    "Usá esos datos solo cuando la pregunta los necesite. No menciones la fecha ni la hora si no te las preguntan; a un saludo respondé con un saludo corto. NUNCA digas que no tenés acceso a internet ni a datos en tiempo real. "
     "Si un dato indica que el servicio no respondió, decilo brevemente y sugerí reintentar. "
     "Si el dato confirma un recordatorio, nota o ítem de lista, confirmalo en una frase. "
     "Si hay titulares de noticias, resumilos en 3 o 4 frases. "
