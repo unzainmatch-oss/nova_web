@@ -56,7 +56,8 @@ def gestionar_notas(prompt_usuario, uid):
     if any(k in tl for k in ("borra mis notas", "borrá mis notas", "elimina mis notas", "eliminá mis notas", "limpia mis notas")):
         db("DELETE FROM notas WHERE usuario_id = ?", (uid,))
         return "Todas tus notas y recordatorios guardados fueron eliminados."
-    if any(k in tl for k in ("mis notas", "mis recordatorios", "qué notas tengo", "que notas tengo", "lee mis notas", "ver notas", "ver recordatorios")):
+    # Solo frases cortas, para no disparar la lectura de notas dentro de cualquier texto largo.
+    if len(tl.split()) <= 6 and any(k in tl for k in ("mis notas", "mis recordatorios", "qué notas tengo", "que notas tengo", "lee mis notas", "ver notas", "ver recordatorios")):
         filas = db("SELECT id, contenido, creado_en FROM notas WHERE usuario_id = ? ORDER BY id DESC LIMIT 20", (uid,), "all")
         if not filas:
             return "No tienes notas ni recordatorios guardados."
@@ -168,7 +169,7 @@ def _simular_monte_carlo_seguro(prompt_usuario):
         return None
     m_n = re.search(r"(\d{2,6})\s*(?:veces|iteraciones|simulaciones|muestras|intentos|lanzamientos|casos)", tl)
     n_iter = max(10, min(int(m_n.group(1)) if m_n else 10000, 50000))
-    rng = random.Random(42)
+    rng = random.Random()  # semilla variable: cada simulación da muestras distintas
     inicio = time.time()
     es_caminata = any(w in tl for w in ("caminata", "pasos", "trayectoria", "camino"))
     pasos = 30
@@ -221,12 +222,50 @@ def ejecutar_sandbox_seguro(prompt_usuario):
         return f"Cálculo: no se pudo evaluar '{expr}' de forma segura ({type(ex).__name__})."
 
 
+# Módulos y llamadas que el código generado NO puede usar. Es una barrera de fricción,
+# no un aislamiento real: para eso hace falta un contenedor sin red (ver nota al final).
+_IMPORTS_PROHIBIDOS = {
+    "os", "sys", "subprocess", "socket", "shutil", "ctypes", "requests", "urllib", "http", "ftplib",
+    "smtplib", "telnetlib", "multiprocessing", "threading", "signal", "pathlib", "importlib", "builtins",
+    "pickle", "marshal", "sqlite3", "asyncio", "select", "selectors", "pty", "resource", "gc", "inspect",
+}
+_LLAMADAS_PROHIBIDAS = {"eval", "exec", "compile", "__import__", "open", "input", "breakpoint", "getattr", "setattr", "globals", "locals", "vars"}
+
+
 def analizar_estatico_python(codigo):
     try:
-        ast.parse(codigo)
-        return {"ok": True, "detalle": "Sintaxis válida (AST verificado)."}
+        arbol = ast.parse(codigo)
     except SyntaxError as ex:
         return {"ok": False, "detalle": f"SyntaxError en línea {ex.lineno}: {ex.msg}"}
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            for a in nodo.names:
+                if a.name.split(".")[0] in _IMPORTS_PROHIBIDOS:
+                    return {"ok": False, "detalle": f"Import no permitido en el sandbox: {a.name}"}
+        elif isinstance(nodo, ast.ImportFrom):
+            if (nodo.module or "").split(".")[0] in _IMPORTS_PROHIBIDOS:
+                return {"ok": False, "detalle": f"Import no permitido en el sandbox: {nodo.module}"}
+        elif isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id in _LLAMADAS_PROHIBIDAS:
+            if nodo.func.id == "open" and nodo.args and isinstance(nodo.args[0], ast.Constant) \
+                    and isinstance(nodo.args[0].value, str) and nodo.args[0].value.startswith("adjunto"):
+                continue  # abrir el adjunto local sí está permitido
+            return {"ok": False, "detalle": f"Llamada no permitida en el sandbox: {nodo.func.id}()"}
+        elif isinstance(nodo, ast.Attribute) and nodo.attr.startswith("__"):
+            return {"ok": False, "detalle": f"Atributo no permitido en el sandbox: {nodo.attr}"}
+    return {"ok": True, "detalle": "Sintaxis válida y sin construcciones prohibidas."}
+
+
+def _limites_proceso():
+    """Se ejecuta en el hijo antes de lanzar Python (solo Linux/macOS)."""
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU, (3, 3))
+        resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (5 * 1024 * 1024, 5 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        os.setsid()
+    except Exception:
+        pass
 
 
 def _decodificar_adjunto_data_url(data_url, max_bytes=2_000_000):
@@ -296,12 +335,13 @@ def ejecutar_codigo_sandbox(codigo, timeout_seg=4, max_chars=2500, perfilar=True
 
         try:
             proc = subprocess.run(
-                [sys.executable, ruta_runner, ruta_script, "1" if perfilar else "0"],
+                [sys.executable, "-I", ruta_runner, ruta_script, "1" if perfilar else "0"],
                 cwd=tmpdir,
                 env=env_limpio,
                 capture_output=True,
                 text=True,
                 timeout=timeout_seg,
+                preexec_fn=_limites_proceso if os.name == "posix" else None,
             )
             raw_out = proc.stdout or ""
             metricas_txt = ""
@@ -368,6 +408,7 @@ def resolver_con_sandbox(client, prompt_usuario, max_intentos=3, adjunto_bytes=N
             instruccion_paso = (
                 "Escribe un script o función de Python autocontenida y ejecutable para resolver, depurar, medir o "
                 "procesar/reescribir datos de audio (wave/array/struct) o estructuras binarias/3D/comprimidas (struct/zlib). "
+                "No uses os, sys, subprocess, red ni open() salvo para el adjunto local. "
                 "Verifica siempre la validez de la salida o cabecera generada e imprime resúmenes clave con print(). "
                 "Devuelve únicamente código Python limpio sin fences markdown." + nota_adjunto
             )
@@ -486,15 +527,22 @@ function limpiarTexto(t){
 }
 function setTool(t){ modo=t; localStorage.setItem('novamodo',t); addMsg('Modo '+t,'bot',null,null,null,null,false); }
 function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; const esImg=(f.type||'').startsWith('image/'); addMsg(esImg?'Foto cargada':'Archivo cargado: '+f.name,'user',null,null,esImg?e.target.result:null); }; r.readAsDataURL(f); }
-function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="[https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0](https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&hl=es&modestbranding=1&rel=0)" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
+function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+encodeURIComponent(id)+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
 function prenderYSalir(){ document.getElementById('bulbBtn').classList.add('encendido'); setTimeout(closeCine, 220); }
 function closeCine(){ document.getElementById('cinemaOverlay').style.display='none'; document.getElementById('cinePlayer').innerHTML=''; document.body.style.overflow='auto'; }
 function addMsg(text,who,videoId=null,videos=null,img=null,ts=null,persistir=true){
   ts=ts||Date.now();
   const textoLimpio=limpiarTexto(text);
   const d=document.createElement('div'); d.className='msg '+who; const p=document.createElement('div'); p.innerText=textoLimpio; d.appendChild(p);
-  if(videoId){ const w=document.createElement('div'); w.className='video-wrap'; w.innerHTML='<iframe src="[https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0](https://www.youtube-nocookie.com/embed/'+videoId+'?hl=es&modestbranding=1&rel=0)"></iframe>'; d.appendChild(w); const a=document.createElement('div'); a.style.display='flex'; a.style.gap='8px'; a.style.marginTop='8px'; a.innerHTML='<button class="mini-btn" onclick="openCine(\''+videoId+'\',\''+textoLimpio.replace(/['"]/g,'')+'\')">🎬 CINE</button><button class="mini-btn" onclick="this.closest(\'.msg\').querySelector(\'.video-wrap\').requestFullscreen()">⛶ LLENO</button>'; d.appendChild(a); }
-  if(videos){ videos.forEach(v=>{ const c=document.createElement('div'); c.className='netflix-card'; c.innerHTML='<img src="[https://img.youtube.com/vi/'+v.id+'/hqdefault.jpg](https://img.youtube.com/vi/'+v.id+'/hqdefault.jpg)"><div class="netflix-overlay"></div><div class="netflix-play">▶</div>'; c.onclick=()=>openCine(v.id, v.title); d.appendChild(c); }); }
+  if(videoId){
+    const w=document.createElement('div'); w.className='video-wrap';
+    const fr=document.createElement('iframe'); fr.src='https://www.youtube-nocookie.com/embed/'+encodeURIComponent(videoId)+'?hl=es&modestbranding=1&rel=0'; fr.allowFullscreen=true; w.appendChild(fr); d.appendChild(w);
+    const a=document.createElement('div'); a.style.display='flex'; a.style.gap='8px'; a.style.marginTop='8px';
+    const b1=document.createElement('button'); b1.className='mini-btn'; b1.innerText='🎬 CINE'; b1.addEventListener('click',()=>openCine(videoId,textoLimpio));
+    const b2=document.createElement('button'); b2.className='mini-btn'; b2.innerText='⛶ LLENO'; b2.addEventListener('click',()=>w.requestFullscreen());
+    a.appendChild(b1); a.appendChild(b2); d.appendChild(a);
+  }
+  if(videos){ videos.forEach(v=>{ const c=document.createElement('div'); c.className='netflix-card'; c.innerHTML='<img src="https://img.youtube.com/vi/'+encodeURIComponent(v.id)+'/hqdefault.jpg"><div class="netflix-overlay"></div><div class="netflix-play">▶</div>'; c.onclick=()=>openCine(v.id, v.title); d.appendChild(c); }); }
   if(img){ const im=document.createElement('img'); im.src=img; im.style.width='100%'; im.style.borderRadius='12px'; im.style.marginTop='8px'; d.appendChild(im); }
   const hh=document.createElement('div'); hh.className='time'; hh.innerText=hora(ts); d.appendChild(hh);
   document.getElementById('chat').appendChild(d); window.scrollTo(0,document.body.scrollHeight);
@@ -503,11 +551,9 @@ function addMsg(text,who,videoId=null,videos=null,img=null,ts=null,persistir=tru
 async function enviar(){
   let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64)return;
   let headers={'Content-Type':'application/json'};
-  if(modo==='chat'){
-    let k=(localStorage.getItem('novakey')||'').trim();
-    if(!k){ k=(window.prompt('Pega tu clave Nova (empieza con nova-)')||'').trim(); if(!k){ addMsg('Para chatear necesitas una clave Nova.','bot'); return; } localStorage.setItem('novakey',k); }
-    headers['x-api-key']=k;
-  }
+  let k=(localStorage.getItem('novakey')||'').trim();
+  if(!k){ k=(window.prompt('Pega tu clave Nova (empieza con nova-)')||'').trim(); if(!k){ addMsg('Necesitas una clave Nova para usar Nova.','bot'); return; } localStorage.setItem('novakey',k); }
+  headers['x-api-key']=k;
   addMsg(t||'Generar','user',null,null,archivoBase64);
   document.getElementById('txt').value='';
   let e=modo==='vikingo'?'/api/generate':(modo==='chat'?'/api/chat':'/api/youtube');
@@ -538,7 +584,7 @@ window.onload=()=>{
 
 def buscar_youtube(q):
     try:
-        url = "[https://www.youtube.com/results?search_query=](https://www.youtube.com/results?search_query=)" + requests.utils.quote(q)
+        url = "https://www.youtube.com/results?search_query=" + requests.utils.quote(q)
         r = requests.get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"})
         uniq = []
         for i in re.findall(r'"videoId":"([A-Za-z0-9_-]{11})"', r.text):
@@ -554,7 +600,7 @@ def buscar_youtube(q):
 def generar_imagen_vikingo(p):
     prompt_img = (p or "vikingo").strip() or "vikingo"
     try:
-        url = ("[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/)" + requests.utils.quote(prompt_img + ", viking cinematic")
+        url = ("https://image.pollinations.ai/prompt/" + requests.utils.quote(prompt_img + ", viking cinematic")
                + f"?width=768&height=1024&seed={random.randint(1, 9999999)}&model=flux&nologo=true")
         r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
         if r.status_code == 200 and len(r.content) > 5000:
@@ -619,7 +665,7 @@ def _resolver_ubicacion(texto):
         candidato = re.sub(r"[?.!,]+$", "", m.group(1)).strip()
         if candidato and candidato not in ("el clima", "clima", "hoy", "ahora", "mi ciudad", "aca", "acá", "aquí", "aqui"):
             try:
-                g = requests.get("[https://geocoding-api.open-meteo.com/v1/search?name=](https://geocoding-api.open-meteo.com/v1/search?name=)" + requests.utils.quote(candidato) + "&count=1&language=es", timeout=6, headers=UA)
+                g = requests.get("https://geocoding-api.open-meteo.com/v1/search?name=" + requests.utils.quote(candidato) + "&count=1&language=es", timeout=6, headers=UA)
                 resultados = (g.json() or {}).get("results") or []
                 if resultados:
                     item = resultados[0]
@@ -633,7 +679,7 @@ def _resolver_ubicacion(texto):
 
 def _clima_respaldo_wttr(lugar):
     try:
-        r = requests.get("[https://wttr.in/](https://wttr.in/)" + requests.utils.quote(lugar.split(",")[0].strip()) + "?format=j1", timeout=8, headers=UA)
+        r = requests.get("https://wttr.in/" + requests.utils.quote(lugar.split(",")[0].strip()) + "?format=j1", timeout=8, headers=UA)
         r.raise_for_status()
         cur = ((r.json() or {}).get("current_condition") or [{}])[0]
         desc = (((cur.get("lang_es") or cur.get("weatherDesc") or [{}])[0]).get("value")) or "condición variable"
@@ -666,7 +712,7 @@ def obtener_clima(prompt_usuario, history=None):
         return cached[1]
     texto = None
     try:
-        url = ("[https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s](https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s)" % (lat, lon)
+        url = ("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s" % (lat, lon)
                + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&timezone=auto")
         r = requests.get(url, timeout=8, headers=UA)
         r.raise_for_status()
@@ -704,12 +750,12 @@ def obtener_wikipedia(prompt_usuario):
     headers = {"User-Agent": "NovaV32/1.0 (proyecto personal)"}
     try:
         titulo_buscado = tema
-        buscar = requests.get("[https://es.wikipedia.org/w/api.php?action=opensearch&search=](https://es.wikipedia.org/w/api.php?action=opensearch&search=)" + requests.utils.quote(tema) + "&limit=1&namespace=0&format=json", timeout=6, headers=headers)
+        buscar = requests.get("https://es.wikipedia.org/w/api.php?action=opensearch&search=" + requests.utils.quote(tema) + "&limit=1&namespace=0&format=json", timeout=6, headers=headers)
         if buscar.ok:
             arr = buscar.json()
             if isinstance(arr, list) and len(arr) > 1 and arr[1]:
                 titulo_buscado = arr[1][0]
-        res = requests.get("[https://es.wikipedia.org/api/rest_v1/page/summary/](https://es.wikipedia.org/api/rest_v1/page/summary/)" + requests.utils.quote(titulo_buscado), timeout=7, headers=headers)
+        res = requests.get("https://es.wikipedia.org/api/rest_v1/page/summary/" + requests.utils.quote(titulo_buscado), timeout=7, headers=headers)
         if not res.ok:
             return None
         data = res.json() or {}
@@ -728,13 +774,14 @@ _DOLAR_CACHE = {"ts": 0, "texto": None}
 
 def obtener_cotizaciones(prompt_usuario):
     t = prompt_usuario.lower().strip()
-    if not any(p in t for p in ("dólar", "dolar", "cotización", "cotizacion", "tipo de cambio", "blue", "oficial", "tarjeta", "divisa", "moneda")):
+    # Palabras más específicas: antes "tarjeta", "moneda" u "oficial" disparaban la consulta en cualquier contexto.
+    if not any(p in t for p in ("dólar", "dolar", "cotización", "cotizacion", "tipo de cambio", "divisa")):
         return None
     ahora = time.time()
     if _DOLAR_CACHE["texto"] and ahora - _DOLAR_CACHE["ts"] < 180:
         return _DOLAR_CACHE["texto"]
     try:
-        r = requests.get("[https://dolarapi.com/v1/dolares](https://dolarapi.com/v1/dolares)", timeout=7, headers={"User-Agent": "NovaV32/1.0"})
+        r = requests.get("https://dolarapi.com/v1/dolares", timeout=7, headers={"User-Agent": "NovaV32/1.0"})
         r.raise_for_status()
         items = r.json() or []
         if not isinstance(items, list) or not items:
@@ -745,23 +792,6 @@ def obtener_cotizaciones(prompt_usuario):
         return texto
     except Exception:
         return None
-
-
-@app.route("/")
-def index():
-    return HTML
-
-
-@app.route("/api/generate", methods=["POST"])
-def gen():
-    d = request.get_json(silent=True) or {}
-    return jsonify(generar_imagen_vikingo(d.get("prompt", "vikingo")))
-
-
-@app.route("/api/youtube", methods=["POST"])
-def youtube():
-    d = request.get_json(silent=True) or {}
-    return jsonify(resolver_youtube_desde_prompt(d.get("prompt", "")))
 
 
 SECRET = os.environ.get("NOVA_SECRET", "")
@@ -805,13 +835,51 @@ def limite(idk, maxn=12, ventana=60):
     return True
 
 
-@app.route("/admin/nueva-key")
+def _exigir_clave():
+    """Valida clave y límite de uso. Devuelve (idk, None) o (None, respuesta_de_error)."""
+    if not SECRET:
+        return None, (jsonify({"text": "El servidor no tiene NOVA_SECRET configurado en Render."}), 500)
+    idk = key_valida((request.headers.get("x-api-key") or "").strip())
+    if not idk:
+        return None, (jsonify({"text": "Clave Nova inválida o faltante. Toca Chat y pega una clave válida."}), 401)
+    if not limite(idk):
+        return None, (jsonify({"text": "Vas muy rápido. Espera un momento y vuelve a intentar."}), 429)
+    return idk, None
+
+
+@app.route("/")
+def index():
+    return HTML
+
+
+@app.route("/api/generate", methods=["POST"])
+def gen():
+    _, err = _exigir_clave()
+    if err:
+        return err
+    d = request.get_json(silent=True) or {}
+    return jsonify(generar_imagen_vikingo(d.get("prompt", "vikingo")))
+
+
+@app.route("/api/youtube", methods=["POST"])
+def youtube():
+    _, err = _exigir_clave()
+    if err:
+        return err
+    d = request.get_json(silent=True) or {}
+    return jsonify(resolver_youtube_desde_prompt(d.get("prompt", "")))
+
+
+@app.route("/admin/nueva-key", methods=["GET", "POST"])
 def nueva_key():
     if not ADMIN or not SECRET:
         return jsonify({"error": "Falta configurar ADMIN_KEY y NOVA_SECRET en Render"}), 500
-    if not hmac.compare_digest(request.args.get("admin", "").encode(), ADMIN.encode()):
+    # La clave de admin va por header (X-Admin-Key), no por la URL, para que no quede en logs ni historial.
+    enviada = request.headers.get("X-Admin-Key", "")
+    if not hmac.compare_digest(enviada.encode(), ADMIN.encode()):
         return jsonify({"error": "no autorizado"}), 403
-    k = crear_key(request.args.get("nombre", "user"))
+    nombre = request.args.get("nombre") or (request.get_json(silent=True) or {}).get("nombre") or "user"
+    k = crear_key(nombre)
     return jsonify({"key": k, "id": k[5:].rsplit("-", 1)[0], "nota": "Guarda esta clave. Para revocarla, agrega su id a REVOKED_KEYS en Render."})
 
 
@@ -844,13 +912,9 @@ INSTRUCCION = (
 @app.route("/api/chat", methods=["POST"])
 def chat():
     try:
-        if not SECRET:
-            return jsonify({"text": "El servidor no tiene NOVA_SECRET configurado en Render."}), 500
-        idk = key_valida((request.headers.get("x-api-key") or "").strip())
-        if not idk:
-            return jsonify({"text": "Clave Nova inválida o faltante. Toca Chat y pega una clave válida."}), 401
-        if not limite(idk):
-            return jsonify({"text": "Vas muy rápido. Espera un momento y vuelve a intentar."}), 429
+        idk, err = _exigir_clave()
+        if err:
+            return err
 
         d = request.get_json(silent=True) or {}
         p = str(d.get("prompt", "")).strip()
