@@ -243,23 +243,30 @@ function setEstado(e){ estadoNova=e; const c=document.getElementById('reactor');
 (function(){ const c=document.getElementById('reactor'), g=c.getContext('2d'); let t=0; function dib(){ t+=0.02; const w=c.width,cx=w/2,cy=w/2; const col={idle:'#3b82f6',escuchando:'#22c55e',pensando:'#f59e0b',hablando:'#ef4444'}[estadoNova]||'#3b82f6'; const v={idle:0.5,escuchando:1.5,pensando:3,hablando:2}[estadoNova]||0.5; const pul=1+0.06*Math.sin(t*v*3); g.clearRect(0,0,w,w); g.shadowColor=col; g.shadowBlur=18; g.strokeStyle=col; g.lineWidth=3; for(let i=0;i<3;i++){ const r=(40+i*26)*pul; const ang=t*v*(i%2?-1:1)+i; g.beginPath(); g.arc(cx,cy,r,ang,ang+Math.PI*1.3); g.stroke(); } g.beginPath(); g.arc(cx,cy,18*pul,0,Math.PI*2); g.fillStyle=col; g.globalAlpha=0.85; g.fill(); g.globalAlpha=1; requestAnimationFrame(dib); } dib(); })();
 function cargarVoces(){ voces=speechSynthesis.getVoices(); const sel=document.getElementById('vozSelect'); if(!sel) return; sel.innerHTML=''; const es=voces.filter(v=>v.lang.toLowerCase().includes('es')); const lista=es.length?es:voces; lista.forEach(v=>{ const o=document.createElement('option'); o.value=v.name; o.textContent=v.name.replace('Google ','').slice(0,22)+` (${v.lang})`; if(v.name===vozElegida) o.selected=true; sel.appendChild(o); }); if(!vozElegida && lista[0]){ vozElegida=lista[0].name; localStorage.setItem('novavoz_nombre',vozElegida); } }
 if(window.speechSynthesis){ speechSynthesis.onvoiceschanged=cargarVoces; setTimeout(cargarVoces,600); }
+window._utts=[];
 function hablar(textoCompleto){
   if(!vozOn || !window.speechSynthesis) return;
   speechSynthesis.cancel(); hablando=true;
-  const limpio=String(textoCompleto).replace(/https?:\/\/\S+/g,' ').replace(/\n+/g,'. ');
+  const limpio=String(textoCompleto)
+    .replace(/```[\s\S]*?```/g,' ')
+    .replace(/https?:\/\/\S+/g,' ')
+    .replace(/[*_`#>]/g,'')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu,'')
+    .replace(/\n+/g,'. ');
   const frases=limpio.match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[limpio];
   let i=0;
   function sig(){
     if(!vozOn || !hablando){ setEstado('idle'); return; }
-    if(i>=frases.length){ hablando=false; setEstado('idle'); return; }
+    if(i>=frases.length){ hablando=false; setEstado('idle'); window._utts=[]; return; }
     const parte=frases[i].trim(); if(!parte){ i++; sig(); return; }
     const u=new SpeechSynthesisUtterance(parte); u.lang='es-AR';
-    const vo=voces.find(v=>v.name===vozElegida); if(vo) u.voice=vo;
+    const vo=voces.find(v=>v.name===vozElegida); if(vo){ u.voice=vo; u.lang=vo.lang; }
     u.onstart=()=>{ if(vozOn) setEstado('hablando'); };
     u.onend=()=>{ i++; sig(); }; u.onerror=()=>{ i++; sig(); };
+    window._utts.push(u);
     speechSynthesis.speak(u);
   }
-  sig();
+  setTimeout(()=>{ speechSynthesis.resume(); sig(); },150);
 }
 function toggleVoz(){
   vozOn=!vozOn;
@@ -323,8 +330,8 @@ def get_client():
     if _client is None: _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=20000))
     return _client
 
-INSTRUCCION="Eres Nova, seria, precisa. Tu creador es Yamil. Respuestas cortas, sin LaTeX."
-# FIX DEL MODELO - AHORA 3.5 ES EL NUEVO
+# FIX: sin firma "Yamil" al final; solo lo menciona si preguntan por el creador
+INSTRUCCION="Eres Nova, seria, precisa. Respuestas cortas, sin LaTeX. Nunca firmes ni agregues nombres al final de una respuesta. Solo si te preguntan quién te creó, respondé que fue Yamil."
 MODELOS_CHAT=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-2.5-flash-lite","gemini-2.0-flash"]
 
 @app.route("/api/chat", methods=["POST"])
@@ -354,6 +361,9 @@ def chat():
                 texto=r.text; break
             except Exception as ex: ultimo=str(ex); print(f"Fallo {m}: {ultimo[:200]}")
         if texto is None: return jsonify({"text":f"Error modelos: {ultimo[:300]}"}),500
+        # FIX: quita ". Yamil" suelto al final si el usuario no preguntó por él
+        if "yamil" not in p.lower():
+            texto=re.sub(r"[\s.,;:\-—]*Yamil[\s.!]*$","",texto.strip(),flags=re.IGNORECASE)
         return jsonify({"text":texto})
     except Exception as ex: return jsonify({"text":f"Error: {ex}"}),500
 
