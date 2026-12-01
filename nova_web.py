@@ -526,7 +526,8 @@ function limpiarTexto(t){
     .replace(/^\s*\*\s+/gm,'• ');
 }
 function setTool(t){ modo=t; localStorage.setItem('novamodo',t); addMsg('Modo '+t,'bot',null,null,null,null,false); }
-function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=e=>{ archivoBase64=e.target.result; const esImg=(f.type||'').startsWith('image/'); addMsg(esImg?'Foto cargada':'Archivo cargado: '+f.name,'user',null,null,esImg?e.target.result:null); }; r.readAsDataURL(f); }
+function reducirImagen(src,max){ return new Promise(res=>{ const im=new Image(); im.onload=()=>{ const k=Math.min(1,max/Math.max(im.width,im.height)); const c=document.createElement('canvas'); c.width=Math.round(im.width*k); c.height=Math.round(im.height*k); c.getContext('2d').drawImage(im,0,0,c.width,c.height); res(c.toDataURL('image/jpeg',0.85)); }; im.onerror=()=>res(src); im.src=src; }); }
+function subirFoto(i){ const f=i.files[0]; if(!f)return; const r=new FileReader(); r.onload=async e=>{ const esImg=(f.type||'').startsWith('image/'); archivoBase64=esImg?await reducirImagen(e.target.result,1280):e.target.result; addMsg(esImg?'Foto cargada':'Archivo cargado: '+f.name,'user',null,null,esImg?archivoBase64:null); }; r.readAsDataURL(f); i.value=''; }
 function openCine(id,title){ document.getElementById('bulbBtn').classList.remove('encendido'); document.getElementById('cineTitle').innerText=title||'pete vs vengadores'; document.getElementById('cineSub').innerText='Reproduciendo: '+(title||'pete vs vengadores'); document.getElementById('cinePlayer').innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+encodeURIComponent(id)+'?autoplay=1&hl=es&modestbranding=1&rel=0" allowfullscreen></iframe>'; document.getElementById('cinemaOverlay').style.display='block'; document.body.style.overflow='hidden'; }
 function prenderYSalir(){ document.getElementById('bulbBtn').classList.add('encendido'); setTimeout(closeCine, 220); }
 function closeCine(){ document.getElementById('cinemaOverlay').style.display='none'; document.getElementById('cinePlayer').innerHTML=''; document.body.style.overflow='auto'; }
@@ -566,7 +567,7 @@ async function enviar(){
     if(r.status===401) localStorage.removeItem('novakey');
     addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null);
     if(modo==='chat' && r.ok && data.text && !data.text.startsWith('Error')){
-      historial.push({role:'user',text:t},{role:'model',text:data.text});
+      historial.push({role:'user',text:t||'[foto]'},{role:'model',text:data.text});
       historial=historial.slice(-20);
       localStorage.setItem('hist',JSON.stringify(historial));
     }
@@ -889,7 +890,7 @@ _client = None
 def get_client():
     global _client
     if _client is None:
-        _client = genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=14000))
+        _client = genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=20000))
     return _client
 
 
@@ -905,8 +906,72 @@ INSTRUCCION = (
     "(por ejemplo sqrt(144) = 12 o (10 + 20 + 30) / 3 = 20). "
     "Usa la fecha y hora local de Argentina indicada en el mensaje cuando pregunten por la hora o fecha, y respeta los "
     "resultados del cálculo seguro, el análisis predictivo, las notas y recordatorios, el clima, Wikipedia o las "
-    "cotizaciones sin inventar encabezados."
+    "cotizaciones sin inventar encabezados. "
+    "Si el mensaje trae una imagen, analízala según lo pedido (descríbela, lee su texto, responde preguntas sobre ella). "
+    "Si respondes con resultados de búsqueda web, apóyate en ellos y no inventes fuentes."
 )
+
+
+MODELOS_CHAT = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]
+
+_GATILLOS_BUSQUEDA = (
+    "noticias", "última hora", "ultima hora", "quién ganó", "quien gano", "quién va ganando", "resultado del", "resultados de",
+    "cuánto salió", "cuanto salio", "precio de", "cuándo sale", "cuando sale", "fecha de estreno", "estreno de",
+    "busca en internet", "buscá en internet", "busca en la web", "buscá en la web", "en internet", "en la web",
+    "esta semana", "actualmente", "en la actualidad", "últimas novedades", "ultimas novedades", "2026", "2027",
+)
+
+
+def necesita_busqueda(prompt_usuario):
+    """Activa Google Search solo cuando la pregunta parece pedir datos actuales (la búsqueda suma costo y latencia)."""
+    tl = prompt_usuario.lower()
+    return len(tl) <= 500 and any(g in tl for g in _GATILLOS_BUSQUEDA)
+
+
+def _configs(usar_busqueda, lite):
+    tools = [types.Tool(google_search=types.GoogleSearch())] if usar_busqueda else None
+    tokens = 1500 if usar_busqueda else 1024
+    simple = types.GenerateContentConfig(system_instruction=INSTRUCCION, max_output_tokens=tokens, tools=tools)
+    if lite:
+        return [simple]
+    try:
+        pensando = types.GenerateContentConfig(system_instruction=INSTRUCCION, max_output_tokens=tokens, tools=tools,
+                                               thinking_config=types.ThinkingConfig(thinking_level="LOW"))
+        return [pensando, simple]
+    except Exception:
+        return [simple]
+
+
+def _fuentes(resp):
+    try:
+        gm = resp.candidates[0].grounding_metadata
+        out = []
+        for ch in (gm.grounding_chunks or []):
+            titulo = ((ch.web.title or "") if ch.web else "").strip()
+            if titulo and titulo not in out:
+                out.append(titulo)
+        return out[:4]
+    except Exception:
+        return []
+
+
+def _generar(client, contents, usar_busqueda, inicio, presupuesto=15):
+    ultimo = ""
+    for m in MODELOS_CHAT:
+        if time.time() - inicio > presupuesto:
+            break
+        for cfg in _configs(usar_busqueda, "lite" in m):
+            try:
+                r = client.models.generate_content(model=m, contents=contents, config=cfg)
+                return (r.text or "No pude generar respuesta, intenta de nuevo"), _fuentes(r), ultimo
+            except Exception as ex:
+                ultimo = str(ex)
+                if "INVALID_ARGUMENT" in ultimo or "thinking" in ultimo.lower():
+                    continue
+                break
+        if any(x in ultimo for x in ("UNAVAILABLE", "503", "RESOURCE_EXHAUSTED", "429")):
+            time.sleep(1.5)
+    return None, [], ultimo
 
 
 @app.route("/api/chat", methods=["POST"])
@@ -917,11 +982,13 @@ def chat():
             return err
 
         d = request.get_json(silent=True) or {}
+        adj_bytes, adj_mime = _decodificar_adjunto_data_url(d.get("image"))
+        hay_imagen = bool(adj_bytes and (adj_mime or "").startswith("image/"))
         p = str(d.get("prompt", "")).strip()
+        if not p and hay_imagen:
+            p = "Describe esta imagen y transcribe cualquier texto que aparezca."
         if not p:
             return jsonify({"text": "Escribi algo para charlar"})
-
-        adj_bytes, adj_mime = _decodificar_adjunto_data_url(d.get("image"))
 
         gatillos_sandbox = (
             "prueba este código", "prueba este codigo",
@@ -936,7 +1003,7 @@ def chat():
                 )
             })
 
-        cmd_tipo, cmd_valor = detectar_comando_chat(p)
+        cmd_tipo, cmd_valor = (None, None) if hay_imagen else detectar_comando_chat(p)
         if cmd_tipo == "youtube":
             return jsonify(resolver_youtube_desde_prompt(cmd_valor))
         if cmd_tipo == "imagen":
@@ -956,32 +1023,23 @@ def chat():
             txt = str(h.get("text", ""))[:2000]
             if txt:
                 contents.append({"role": rol, "parts": [{"text": txt}]})
-        contents.append({"role": "user", "parts": [{"text": f"{p}\n\n" + "\n".join(extras)}]})
+        partes_usuario = [types.Part(text=f"{p}\n\n" + "\n".join(extras))]
+        if hay_imagen:
+            partes_usuario.append(types.Part.from_bytes(data=adj_bytes, mime_type=adj_mime))
+        contents.append(types.Content(role="user", parts=partes_usuario))
 
-        config_simple = types.GenerateContentConfig(system_instruction=INSTRUCCION, max_output_tokens=1024)
-        try:
-            config = types.GenerateContentConfig(system_instruction=INSTRUCCION, max_output_tokens=1024,
-                                                 thinking_config=types.ThinkingConfig(thinking_level="LOW"))
-        except Exception:
-            config = config_simple
+        # Solo se busca en la web si ninguna fuente nativa (clima, dólar, Wikipedia, notas...) ya respondió.
+        usar_busqueda = len(extras) == 1 and necesita_busqueda(p)
 
         client = get_client()
-        ultimo = ""
         inicio = time.time()
-        for m in ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]:
-            if time.time() - inicio > 12:
-                break
-            for cfg in ((config_simple,) if "lite" in m else (config, config_simple)):
-                try:
-                    r = client.models.generate_content(model=m, contents=contents, config=cfg)
-                    return jsonify({"text": r.text or "No pude generar respuesta, intenta de nuevo"})
-                except Exception as ex:
-                    ultimo = str(ex)
-                    if "INVALID_ARGUMENT" in ultimo or "thinking" in ultimo.lower():
-                        continue
-                    break
-            if any(x in ultimo for x in ("UNAVAILABLE", "503", "RESOURCE_EXHAUSTED", "429")):
-                time.sleep(1.5)
+        texto, fuentes, ultimo = _generar(client, contents, usar_busqueda, inicio)
+        if texto is None and usar_busqueda:
+            texto, fuentes, ultimo = _generar(client, contents, False, inicio, presupuesto=18)
+        if texto is not None:
+            if fuentes:
+                texto += "\n\nFuentes: " + ", ".join(fuentes)
+            return jsonify({"text": texto})
 
         print("NOVA chat ultimo error:", ultimo[:300], flush=True)
         u = ultimo.lower()
