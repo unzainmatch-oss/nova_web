@@ -260,29 +260,48 @@ def _ciudad_del_prompt(p):
     c=re.sub(r"\s+(?:hoy|mañana|ahora|esta tarde|esta noche|esta semana)$","",m.group(1)).strip()
     if not c or c.startswith(("hoy","mañana","ahora","este ","esta ","la semana","la tarde","la noche","el fin")): return None
     return c
+def _clima_openmeteo(c):
+    lat,lon,nombre=-26.18,-58.17,"Formosa"
+    if c:
+        rg=requests.get("https://geocoding-api.open-meteo.com/v1/search",params={"name":c,"count":1,"language":"es"},timeout=6,headers=UA)
+        rg.raise_for_status(); res=rg.json().get("results") or []
+        if not res: return f"Clima: no encontré la ciudad '{c}'."
+        lat,lon,nombre=res[0]["latitude"],res[0]["longitude"],res[0]["name"]
+    r=requests.get("https://api.open-meteo.com/v1/forecast",params={"latitude":lat,"longitude":lon,"current":"temperature_2m,weather_code","daily":"temperature_2m_max,temperature_2m_min,precipitation_probability_max","timezone":"auto","forecast_days":2},timeout=6,headers=UA)
+    r.raise_for_status(); j=r.json(); cur=j.get("current") or {}; dia=j.get("daily") or {}
+    if "temperature_2m" not in cur: raise RuntimeError("respuesta sin temperature_2m")
+    def dv(k,i):
+        try: return dia[k][i]
+        except Exception: return "?"
+    return (f"Clima en {nombre}: ahora {cur['temperature_2m']}°C, {_WMO.get(cur.get('weather_code'),'')}. "
+            f"Hoy máx {dv('temperature_2m_max',0)}°C, mín {dv('temperature_2m_min',0)}°C, probabilidad de lluvia {dv('precipitation_probability_max',0)}%. "
+            f"Mañana máx {dv('temperature_2m_max',1)}°C, mín {dv('temperature_2m_min',1)}°C, lluvia {dv('precipitation_probability_max',1)}%.")
+
+def _clima_wttr(lugar):
+    r=requests.get("https://wttr.in/"+requests.utils.quote(lugar),params={"format":"j1","lang":"es"},timeout=10,headers=UA)
+    r.raise_for_status(); j=r.json()
+    cc=j["current_condition"][0]
+    try: desc=cc["lang_es"][0]["value"]
+    except Exception: desc=cc["weatherDesc"][0]["value"]
+    try: nombre=j["nearest_area"][0]["areaName"][0]["value"]
+    except Exception: nombre=lugar
+    def dia(i):
+        d=j["weather"][i]
+        lluvia=max(int(h.get("chanceofrain",0)) for h in d.get("hourly",[]) ) if d.get("hourly") else "?"
+        return d["maxtempC"],d["mintempC"],lluvia
+    h=dia(0); m=dia(1)
+    return (f"Clima en {nombre}: ahora {cc['temp_C']}°C, {desc}. Hoy máx {h[0]}°C, mín {h[1]}°C, probabilidad de lluvia {h[2]}%. "
+            f"Mañana máx {m[0]}°C, mín {m[1]}°C, lluvia {m[2]}%.")
+
 def obtener_clima(prompt_usuario):
     if not any(k in prompt_usuario.lower() for k in ("clima","temperatura","lluvia","pronóstico","pronostico","llover")): return None
-    try:
-        lat,lon,nombre=-26.18,-58.17,"Formosa"
-        c=_ciudad_del_prompt(prompt_usuario)
-        if c:
-            g=requests.get("https://geocoding-api.open-meteo.com/v1/search",params={"name":c,"count":1,"language":"es"},timeout=6,headers=UA).json()
-            res=g.get("results") or []
-            if not res: return f"Clima: no encontré la ciudad '{c}'."
-            lat,lon,nombre=res[0]["latitude"],res[0]["longitude"],res[0]["name"]
-        r=requests.get("https://api.open-meteo.com/v1/forecast",params={"latitude":lat,"longitude":lon,"current":"temperature_2m,weather_code","daily":"temperature_2m_max,temperature_2m_min,precipitation_probability_max","timezone":"auto","forecast_days":2},timeout=6,headers=UA); r.raise_for_status()
-        j=r.json(); cur=j.get("current") or {}; dia=j.get("daily") or {}
-        if "temperature_2m" in cur:
-            def dv(k,i):
-                try: return dia[k][i]
-                except Exception: return "?"
-            txt=f"Clima en {nombre}: ahora {cur['temperature_2m']}°C, {_WMO.get(cur.get('weather_code'),'')}. "
-            txt+=f"Hoy máx {dv('temperature_2m_max',0)}°C, mín {dv('temperature_2m_min',0)}°C, probabilidad de lluvia {dv('precipitation_probability_max',0)}%. "
-            txt+=f"Mañana máx {dv('temperature_2m_max',1)}°C, mín {dv('temperature_2m_min',1)}°C, lluvia {dv('precipitation_probability_max',1)}%."
-            return txt
-        print("Clima: respuesta sin temperature_2m:", str(cur)[:200])
-    except Exception as ex:
-        print("Fallo clima:", ex)
+    c=_ciudad_del_prompt(prompt_usuario)
+    for nombre,fn in (("open-meteo",lambda:_clima_openmeteo(c)),("wttr.in",lambda:_clima_wttr(c or "Formosa, Argentina"))):
+        try:
+            txt=fn()
+            if txt: return txt
+        except Exception as ex:
+            print(f"Fallo clima ({nombre}):", ex)
     return "Clima: el servicio no respondió ahora, decile al usuario que lo intente de nuevo en un momento."
 
 # ---------- YouTube ----------
@@ -750,7 +769,14 @@ INSTRUCCION=(
     "Si un dato indica que el servicio no respondió, decilo brevemente y sugerí reintentar. "
     "Si el dato confirma un recordatorio, nota o ítem de lista, confirmalo en una frase. "
     "Si hay titulares de noticias, resumilos en 3 o 4 frases. "
-    "Si el usuario adjunta una imagen, respondé sobre lo que se ve en ella."
+    "Si el usuario adjunta una imagen, respondé sobre lo que se ve en ella. "
+    "LENGUAJE: entendés el lenguaje coloquial argentino, las malas palabras y los insultos (boludo, pelotudo, forro, la puta madre, etc.). "
+    "Si el usuario te insulta o te trata mal en tono de chiste o de enojo, no te ofendas, no te disculpes de más ni lo retes: entendé lo que quiso decir y seguí ayudando, o contestá con humor y filo. "
+    "Si te pide que insultes o le tires una cargada (a él, a un amigo en broma, o insultos en general, también para practicar, para un guion o para un chiste), hacelo: "
+    "creá insultos y cargadas creativas, ingeniosas y con humor argentino, con malas palabras comunes si pide algo fuerte. "
+    "Límites: nada de insultos racistas, xenófobos, homofóbicos, sexistas ni contra discapacidades o enfermedades; nada de amenazas ni incitación a la violencia; "
+    "nada de acoso real contra una persona con datos personales. Si piden algo de eso, rechazalo en una frase corta y ofrecé una cargada que no use esos temas. "
+    "Cuando pidan explicar un insulto o una grosería, explicá qué significa y cuándo se usa."
 )
 INSTR_TRADUCIR=(
     "Sos un traductor. Si el texto está en español, traducilo al inglés. Si está en otro idioma, traducilo al español rioplatense. "
@@ -762,7 +788,11 @@ def generar(contents, instruccion):
     client=get_client(); ultimo=""
     for m in MODELOS_CHAT:
         try:
-            cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=1024)
+            try:
+                cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=1024,
+                    safety_settings=[types.SafetySetting(category="HARM_CATEGORY_HARASSMENT", threshold="BLOCK_ONLY_HIGH")])
+            except Exception:
+                cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=1024)
             r=client.models.generate_content(model=m, contents=contents, config=cfg)
             if r.text: return r.text,""
         except Exception as ex: ultimo=str(ex); print(f"Fallo {m}: {ultimo[:200]}")
