@@ -221,11 +221,54 @@ def ejecutar_sandbox_seguro(prompt_usuario):
         return f"Cálculo: no se pudo evaluar '{expr}' de forma segura ({type(ex).__name__})."
 
 
-def ejecutar_codigo_sandbox(codigo, timeout_seg=4, max_chars=2500):
+def analizar_estatico_python(codigo):
+    try:
+        ast.parse(codigo)
+        return {"ok": True, "detalle": "Sintaxis válida (AST verificado)."}
+    except SyntaxError as ex:
+        return {"ok": False, "detalle": f"SyntaxError en línea {ex.lineno}: {ex.msg}"}
+
+
+def ejecutar_codigo_sandbox(codigo, timeout_seg=4, max_chars=2500, perfilar=True):
+    estatico = analizar_estatico_python(codigo)
+    if not estatico["ok"]:
+        return {
+            "ok": False,
+            "returncode": -2,
+            "stdout": "",
+            "stderr": estatico["detalle"],
+            "metricas": "Análisis estático fallido antes de ejecutar.",
+        }
+
+    runner = (
+        "import cProfile, io, pstats, runpy, sys, time, tracemalloc\n"
+        "script_path = sys.argv[1]\n"
+        "perfil = sys.argv[2] == '1'\n"
+        "tracemalloc.start()\n"
+        "pr = cProfile.Profile() if perfil else None\n"
+        "t0 = time.perf_counter()\n"
+        "if pr: pr.enable()\n"
+        "try:\n"
+        "    runpy.run_path(script_path, run_name='__main__')\n"
+        "finally:\n"
+        "    if pr: pr.disable()\n"
+        "    dt_ms = (time.perf_counter() - t0) * 1000.0\n"
+        "    _, peak_bytes = tracemalloc.get_traced_memory()\n"
+        "    tracemalloc.stop()\n"
+        "    print(f'__METRICAS__|tiempo_ms={dt_ms:.2f}|pico_memoria_kb={peak_bytes / 1024:.1f}')\n"
+        "    if pr:\n"
+        "        s = io.StringIO()\n"
+        "        pstats.Stats(pr, stream=s).sort_stats('tottime').print_stats(5)\n"
+        "        print('__PERFIL__|' + s.getvalue().replace('\\n', ' // ')[:900])\n"
+    )
+
     with tempfile.TemporaryDirectory() as tmpdir:
         ruta_script = os.path.join(tmpdir, "prueba.py")
+        ruta_runner = os.path.join(tmpdir, "runner.py")
         with open(ruta_script, "w", encoding="utf-8") as f:
             f.write(codigo)
+        with open(ruta_runner, "w", encoding="utf-8") as f:
+            f.write(runner)
 
         env_limpio = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -235,18 +278,35 @@ def ejecutar_codigo_sandbox(codigo, timeout_seg=4, max_chars=2500):
 
         try:
             proc = subprocess.run(
-                [sys.executable, ruta_script],
+                [sys.executable, ruta_runner, ruta_script, "1" if perfilar else "0"],
                 cwd=tmpdir,
                 env=env_limpio,
                 capture_output=True,
                 text=True,
                 timeout=timeout_seg,
             )
+            raw_out = proc.stdout or ""
+            metricas_txt = ""
+            perfil_txt = ""
+            lineas_limpias = []
+            for ln in raw_out.splitlines():
+                if ln.startswith("__METRICAS__|"):
+                    metricas_txt = ln.split("|", 1)[1]
+                elif ln.startswith("__PERFIL__|"):
+                    perfil_txt = ln.split("|", 1)[1]
+                else:
+                    lineas_limpias.append(ln)
+
+            resumen_metricas = metricas_txt or "Sin métricas registradas"
+            if perfil_txt:
+                resumen_metricas += f" | top_funciones: {perfil_txt}"
+
             return {
                 "ok": proc.returncode == 0,
                 "returncode": proc.returncode,
-                "stdout": (proc.stdout or "")[:max_chars],
+                "stdout": "\n".join(lineas_limpias)[:max_chars],
                 "stderr": (proc.stderr or "")[:max_chars],
+                "metricas": resumen_metricas[:1400],
             }
         except subprocess.TimeoutExpired:
             return {
@@ -254,6 +314,7 @@ def ejecutar_codigo_sandbox(codigo, timeout_seg=4, max_chars=2500):
                 "returncode": -1,
                 "stdout": "",
                 "stderr": f"Tiempo límite excedido ({timeout_seg}s).",
+                "metricas": f"Timeout a los {timeout_seg}s.",
             }
         except Exception as ex:
             return {
@@ -261,6 +322,7 @@ def ejecutar_codigo_sandbox(codigo, timeout_seg=4, max_chars=2500):
                 "returncode": -1,
                 "stdout": "",
                 "stderr": f"Error de ejecución: {type(ex).__name__}: {ex}",
+                "metricas": "Error en runner.",
             }
 
 
@@ -276,7 +338,7 @@ def resolver_con_sandbox(client, prompt_usuario, max_intentos=3):
     for intento in range(1, max_intentos + 1):
         if intento == 1:
             instruccion_paso = (
-                "Escribe un script o función de Python autocontenida y ejecutable para resolver o probar lo pedido. "
+                "Escribe un script o función de Python autocontenida y ejecutable para resolver, depurar o medir lo pedido. "
                 "Imprime resultados clave con print(). Devuelve únicamente código Python limpio."
             )
             entrada = f"Pedido: {prompt_usuario}\n\n{instruccion_paso}"
@@ -306,8 +368,10 @@ def resolver_con_sandbox(client, prompt_usuario, max_intentos=3):
                 f"El usuario pidió: {prompt_usuario}\n\n"
                 f"El código se ejecutó correctamente en el intento {intento}.\n"
                 f"Código:\n```python\n{codigo_actual}\n```\n"
-                f"Salida (stdout):\n{ultimo_resultado['stdout'] or '(sin salida por consola)'}\n\n"
-                "Explica brevemente el resultado verificable sin usar LaTeX ni signos de dólar para fórmulas."
+                f"Salida (stdout):\n{ultimo_resultado['stdout'] or '(sin salida por consola)'}\n"
+                f"Métricas y perfilado:\n{ultimo_resultado['metricas']}\n\n"
+                "Explica brevemente el resultado verificable, el tiempo/memoria medidos y si hay algún cuello de botella, "
+                "sin usar LaTeX ni signos de dólar para fórmulas."
             )
             final_resp = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
