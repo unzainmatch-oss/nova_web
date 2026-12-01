@@ -218,7 +218,7 @@ def _exigir_clave():
     return idk,None
 
 HTML = r"""
-<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova V32</title>
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><title>Nova V32</title>
 <style>
 body{background:#0f1115;color:#e2e8f0;font-family:sans-serif;margin:0}
 .header{display:flex;justify-content:space-between;padding:12px;background:#181b22;border-bottom:1px solid #2a3441;position:sticky;top:0;z-index:10}
@@ -406,6 +406,15 @@ function toggleEscucha(){
   reconocedor.onresult=e=>{ document.getElementById('txt').value=e.results[0][0].transcript; enviar(); };
   reconocedor.start();
 }
+// FIX TECLADO: sube la barra de escribir por encima del teclado
+(function(){
+  const vv=window.visualViewport, bar=document.querySelector('.bar'), txt=document.getElementById('txt');
+  if(!vv||!bar) return;
+  function ajustar(){ const solape=window.innerHeight-vv.height-vv.offsetTop; bar.style.bottom=Math.max(0,solape)+'px'; }
+  vv.addEventListener('resize',()=>{ ajustar(); window.scrollTo(0,document.body.scrollHeight); });
+  vv.addEventListener('scroll',ajustar);
+  if(txt) txt.addEventListener('focus',()=>{ setTimeout(()=>{ ajustar(); window.scrollTo(0,document.body.scrollHeight); },300); });
+})();
 document.getElementById('vozBtn').innerText=vozOn?'🔊':'🔇';
 window.onload=()=>{
   if(mensajes.length===0){ addMsg('Hola señor, como esta hoy','bot',null,null,null,null,false); }
