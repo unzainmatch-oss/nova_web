@@ -770,6 +770,46 @@ def obtener_wikipedia(prompt_usuario):
         return None
 
 
+_NOTICIAS_CACHE = {}
+
+
+def obtener_noticias(prompt_usuario):
+    """Titulares recientes desde el RSS público de Google Noticias (gratis, sin clave)."""
+    tl = prompt_usuario.lower().strip(" ?¿!.")
+    if "noticia" not in tl and "novedades de" not in tl:
+        return None
+    m = re.search(r"(?:noticias|novedades)\s+(?:de|del|sobre|en|acerca de)\s+(.+)$", tl)
+    tema = (m.group(1).strip() if m else "") or "Formosa Argentina"
+    tema = tema[:80]
+    ahora = time.time()
+    cached = _NOTICIAS_CACHE.get(tema)
+    if cached and ahora - cached[0] < 300:
+        return cached[1]
+    try:
+        import xml.etree.ElementTree as ET
+        url = ("https://news.google.com/rss/search?q=" + requests.utils.quote(tema)
+               + "&hl=es-419&gl=AR&ceid=AR:es-419")
+        r = requests.get(url, timeout=8, headers=UA)
+        r.raise_for_status()
+        raiz = ET.fromstring(r.content[:400000])
+        lineas = []
+        for it in raiz.iter("item"):
+            titulo = (it.findtext("title") or "").strip()
+            fuente = (it.findtext("source") or "").strip()
+            fecha = (it.findtext("pubDate") or "").strip()[:16]
+            if titulo:
+                lineas.append(f"- {titulo}" + (f" ({fuente}, {fecha})" if fuente else f" ({fecha})"))
+            if len(lineas) >= 6:
+                break
+        if not lineas:
+            return f"No se encontraron titulares recientes sobre '{tema}' en Google Noticias."
+        texto = f"Titulares recientes sobre '{tema}' (Google Noticias):\n" + "\n".join(lineas)
+        _NOTICIAS_CACHE[tema] = (ahora, texto)
+        return texto
+    except Exception:
+        return f"No se pudieron obtener noticias de '{tema}' en este momento (Google Noticias no respondió)."
+
+
 _DOLAR_CACHE = {"ts": 0, "texto": None}
 
 
@@ -906,11 +946,14 @@ INSTRUCCION = (
     "(por ejemplo sqrt(144) = 12 o (10 + 20 + 30) / 3 = 20). "
     "Usa la fecha y hora local de Argentina indicada en el mensaje cuando pregunten por la hora o fecha, y respeta los "
     "resultados del cálculo seguro, el análisis predictivo, las notas y recordatorios, el clima, Wikipedia o las "
-    "cotizaciones sin inventar encabezados. "
+    "cotizaciones, o los titulares de noticias, sin inventar encabezados ni noticias que no figuren en la lista. "
     "Si el mensaje trae una imagen, analízala según lo pedido (descríbela, lee su texto, responde preguntas sobre ella). "
     "Si respondes con resultados de búsqueda web, apóyate en ellos y no inventes fuentes."
 )
 
+
+# Poné NOVA_GROUNDING=0 en Render para apagar la búsqueda de Gemini (requiere plan con facturación).
+USAR_GROUNDING = os.environ.get("NOVA_GROUNDING", "1") == "1"
 
 MODELOS_CHAT = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]
 
@@ -1013,7 +1056,8 @@ def chat():
         extras = [obtener_hora_local()]
         for fuente in (lambda: ejecutar_sandbox_seguro(p), lambda: analizar_serie_predictiva(p),
                        lambda: gestionar_notas(p, idk), lambda: obtener_clima(p, d.get("history")),
-                       lambda: obtener_wikipedia(p), lambda: obtener_cotizaciones(p)):
+                       lambda: obtener_wikipedia(p), lambda: obtener_cotizaciones(p),
+                       lambda: obtener_noticias(p)):
             info = fuente()
             if info:
                 extras.append(info)
@@ -1030,7 +1074,7 @@ def chat():
         contents.append(types.Content(role="user", parts=partes_usuario))
 
         # Solo se busca en la web si ninguna fuente nativa (clima, dólar, Wikipedia, notas...) ya respondió.
-        usar_busqueda = len(extras) == 1 and necesita_busqueda(p)
+        usar_busqueda = USAR_GROUNDING and len(extras) == 1 and necesita_busqueda(p)
 
         client = get_client()
         inicio = time.time()
