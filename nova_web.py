@@ -966,6 +966,7 @@ def _generar(client, contents, usar_busqueda, inicio, presupuesto=15):
                 return (r.text or "No pude generar respuesta, intenta de nuevo"), _fuentes(r), ultimo
             except Exception as ex:
                 ultimo = str(ex)
+                print(f"NOVA fallo modelo={m} busqueda={usar_busqueda}: {ultimo[:200]}", flush=True)
                 if "INVALID_ARGUMENT" in ultimo or "thinking" in ultimo.lower():
                     continue
                 break
@@ -1034,11 +1035,15 @@ def chat():
         client = get_client()
         inicio = time.time()
         texto, fuentes, ultimo = _generar(client, contents, usar_busqueda, inicio)
+        sin_busqueda = False
         if texto is None and usar_busqueda:
+            sin_busqueda = True
             texto, fuentes, ultimo = _generar(client, contents, False, inicio, presupuesto=18)
         if texto is not None:
             if fuentes:
                 texto += "\n\nFuentes: " + ", ".join(fuentes)
+            elif sin_busqueda:
+                texto += "\n\n(Nota: la búsqueda web falló en esta consulta; esta respuesta no usa datos en vivo.)"
             return jsonify({"text": texto})
 
         print("NOVA chat ultimo error:", ultimo[:300], flush=True)
