@@ -1,4 +1,5 @@
 import os, base64, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math, ast
+import subprocess, sys, tempfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from flask import Flask, request, jsonify
@@ -218,6 +219,108 @@ def ejecutar_sandbox_seguro(prompt_usuario):
         return f"Cálculo exacto: expresión='{expr}' -> resultado={round(val, 6) if isinstance(val, float) else val}."
     except Exception as ex:
         return f"Cálculo: no se pudo evaluar '{expr}' de forma segura ({type(ex).__name__})."
+
+
+def ejecutar_codigo_sandbox(codigo, timeout_seg=4, max_chars=2500):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        ruta_script = os.path.join(tmpdir, "prueba.py")
+        with open(ruta_script, "w", encoding="utf-8") as f:
+            f.write(codigo)
+
+        env_limpio = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+
+        try:
+            proc = subprocess.run(
+                [sys.executable, ruta_script],
+                cwd=tmpdir,
+                env=env_limpio,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seg,
+            )
+            return {
+                "ok": proc.returncode == 0,
+                "returncode": proc.returncode,
+                "stdout": (proc.stdout or "")[:max_chars],
+                "stderr": (proc.stderr or "")[:max_chars],
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "returncode": -1,
+                "stdout": "",
+                "stderr": f"Tiempo límite excedido ({timeout_seg}s).",
+            }
+        except Exception as ex:
+            return {
+                "ok": False,
+                "returncode": -1,
+                "stdout": "",
+                "stderr": f"Error de ejecución: {type(ex).__name__}: {ex}",
+            }
+
+
+def _extraer_bloque_python(texto):
+    m = re.search(r"```(?:python)?\s*([\s\S]*?)```", texto or "", flags=re.IGNORECASE)
+    return (m.group(1) if m else (texto or "")).strip()
+
+
+def resolver_con_sandbox(client, prompt_usuario, max_intentos=3):
+    codigo_actual = ""
+    ultimo_resultado = None
+
+    for intento in range(1, max_intentos + 1):
+        if intento == 1:
+            instruccion_paso = (
+                "Escribe un script o función de Python autocontenida y ejecutable para resolver o probar lo pedido. "
+                "Imprime resultados clave con print(). Devuelve únicamente código Python limpio."
+            )
+            entrada = f"Pedido: {prompt_usuario}\n\n{instruccion_paso}"
+        else:
+            entrada = (
+                f"Pedido original: {prompt_usuario}\n\n"
+                f"Código anterior (intento {intento - 1}):\n```python\n{codigo_actual}\n```\n\n"
+                f"Error / salida obtenida:\n{ultimo_resultado['stderr'] or ultimo_resultado['stdout']}\n\n"
+                "Corrige el error y devuelve únicamente el código Python corregido."
+            )
+
+        resp = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=entrada,
+            config=types.GenerateContentConfig(
+                system_instruction="Eres un programador preciso. Escribe código Python limpio, seguro y verificable.",
+                max_output_tokens=1024,
+            ),
+        )
+        codigo_actual = _extraer_bloque_python(resp.text or "")
+        if not codigo_actual:
+            return "No se pudo generar código ejecutable para probar."
+
+        ultimo_resultado = ejecutar_codigo_sandbox(codigo_actual)
+        if ultimo_resultado["ok"]:
+            resumen_prompt = (
+                f"El usuario pidió: {prompt_usuario}\n\n"
+                f"El código se ejecutó correctamente en el intento {intento}.\n"
+                f"Código:\n```python\n{codigo_actual}\n```\n"
+                f"Salida (stdout):\n{ultimo_resultado['stdout'] or '(sin salida por consola)'}\n\n"
+                "Explica brevemente el resultado verificable sin usar LaTeX ni signos de dólar para fórmulas."
+            )
+            final_resp = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=resumen_prompt,
+                config=types.GenerateContentConfig(system_instruction=INSTRUCCION, max_output_tokens=1024),
+            )
+            return final_resp.text or ultimo_resultado["stdout"]
+
+    return (
+        f"Se agotaron los {max_intentos} intentos de prueba automática.\n"
+        f"Último error:\n{ultimo_resultado['stderr']}\n\n"
+        f"Último código probado:\n```python\n{codigo_actual}\n```"
+    )
 
 
 HTML = r"""
@@ -657,6 +760,15 @@ def chat():
         p = str(d.get("prompt", "")).strip()
         if not p:
             return jsonify({"text": "Escribi algo para charlar"})
+
+        gatillos_sandbox = (
+            "prueba este código", "prueba este codigo",
+            "ejecuta este código", "ejecuta este codigo",
+            "corre este script", "testea ",
+            "verifica con código", "verifica con codigo",
+        )
+        if any(g in p.lower() for g in gatillos_sandbox):
+            return jsonify({"text": resolver_con_sandbox(get_client(), p)})
 
         cmd_tipo, cmd_valor = detectar_comando_chat(p)
         if cmd_tipo == "youtube":
