@@ -241,12 +241,19 @@ input[type=text]{flex:1;min-width:0;background:#1a212b;border:1px solid #2a3441;
 #cinemaOverlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#0f1115;z-index:9999;overflow-y:auto}
 .cine-top{height:80px;background:#181b22;display:flex;align-items:center;justify-content:center}
 .bulb-btn{width:70px;height:70px;background:#1a212b;border:3px solid #2a3441;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:36px;cursor:pointer}
+#juegoOverlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#0f1115;z-index:9999;flex-direction:column}
+.juego-top{display:flex;gap:8px;padding:8px;background:#181b22;border-bottom:1px solid #2a3441;align-items:center;flex-wrap:wrap}
+.juego-top select{background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:8px}
+#juegoInfo{padding:20px;text-align:center;color:#94a3b8;line-height:1.5}
+#juegoCont{flex:1;min-height:0}
+#juegoCont iframe{width:100%;height:100%;border:none;background:#000}
 </style></head><body>
 <div class="header"><b>NOVA V32</b><button style="background:#3b82f6;border:none;padding:8px 14px;border-radius:12px;color:#e2e8f0" onclick="var k=localStorage.getItem('novakey');localStorage.clear();if(k)localStorage.setItem('novakey',k);localStorage.setItem('novamodo','chat');location.reload()">Borrar</button></div>
-<div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button><select id="vozSelect" style="background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:6px;max-width:130px"></select></div>
+<div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button><button class="tool-btn" onclick="abrirJuegos()">Juegos</button><select id="vozSelect" style="background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:6px;max-width:130px"></select></div>
 <div id="reactorWrap"><canvas id="reactor" width="240" height="240"></canvas></div>
 <div id="chat" class="chat"></div>
 <div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" id="bulbBtn" onclick="prenderYSalir()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">video</div></div></div>
+<div id="juegoOverlay"><div class="juego-top"><select id="juegoCore"><option value="segaMD">Sega Genesis</option><option value="arcade">Arcade (pesado)</option></select><input type="file" id="juegoFile" style="display:none" onchange="cargarJuego(this)"><button class="tool-btn" onclick="document.getElementById('juegoFile').click()">📁 Elegir juego</button><button class="tool-btn" onclick="cerrarJuegos()">✖ Cerrar</button></div><div id="juegoInfo">Elegí la consola y cargá el archivo de tu juego.<br>Genesis: .md .bin .gen<br>Arcade: el .zip exacto del juego</div><div id="juegoCont"></div></div>
 <div class="bar"><input type="file" id="file" accept="image/*,.wav,.bin" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:none">📷</button><button id="micBtn" onclick="toggleEscucha()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:none">🎤</button><button id="vozBtn" onclick="toggleVoz()" style="background:#1a212b;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:1px solid #2a3441">🔊</button><input id="txt" type="text" placeholder="Escribir..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 16px;border:none">></button></div>
 <script>
 let archivoBase64=null, modo=localStorage.getItem('novamodo')||'chat', historial=[];
@@ -284,6 +291,30 @@ async function enviar(){
     if(modo==='chat' && r.ok && data.text){ historial.push({role:'user',text:t},{role:'model',text:data.text}); historial=historial.slice(-20); localStorage.setItem('hist',JSON.stringify(historial)); }
   }catch(err){ th.remove(); setEstado('idle'); addMsg('Servidor despertando','bot'); }
   archivoBase64=null;
+}
+// EMULADOR DE JUEGOS (EmulatorJS, corre todo en el navegador con tu propio archivo)
+let juegoUrl=null;
+function abrirJuegos(){ document.getElementById('juegoOverlay').style.display='flex'; if(window.speechSynthesis) speechSynthesis.cancel(); }
+function cerrarJuegos(){
+  document.getElementById('juegoOverlay').style.display='none';
+  document.getElementById('juegoCont').innerHTML='';
+  document.getElementById('juegoInfo').style.display='block';
+  if(juegoUrl){ URL.revokeObjectURL(juegoUrl); juegoUrl=null; }
+}
+function cargarJuego(inp){
+  const f=inp.files[0]; if(!f) return; inp.value='';
+  const core=document.getElementById('juegoCore').value;
+  if(juegoUrl) URL.revokeObjectURL(juegoUrl);
+  juegoUrl=URL.createObjectURL(f);
+  const nombre=f.name.replace(/\.[^.]+$/,'').replace(/[^\w \-]/g,'');
+  const cont=document.getElementById('juegoCont'); cont.innerHTML='';
+  document.getElementById('juegoInfo').style.display='none';
+  const fr=document.createElement('iframe');
+  fr.setAttribute('allow','autoplay; fullscreen; gamepad');
+  fr.srcdoc='<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#000"><div style="width:100%;height:100vh"><div id="game"></div></div><script>'
+    +'EJS_player="#game";EJS_core='+JSON.stringify(core)+';EJS_gameUrl='+JSON.stringify(juegoUrl)+';EJS_gameName='+JSON.stringify(nombre)+';EJS_pathtodata="https://cdn.emulatorjs.org/stable/data/";EJS_startOnLoaded=true;'
+    +'<\/script><script src="https://cdn.emulatorjs.org/stable/data/loader.js"><\/script></body></html>';
+  cont.appendChild(fr);
 }
 // VOZ CON FIX DE MUTE
 let estadoNova='idle', voces=[], vozOn=localStorage.getItem('novavoz')!=='0', vozElegida=localStorage.getItem('novavoz_nombre')||'', hablando=false, escuchando=false, reconocedor=null;
