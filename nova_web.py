@@ -291,25 +291,27 @@ async function enviar(){
   }catch(err){ th.remove(); setEstado('idle'); addMsg('Servidor despertando','bot'); }
   archivoBase64=null;
 }
-// EMULADOR DE JUEGOS (EmulatorJS cargado directo en el contenedor)
-let juegoUrl=null;
+// EMULADOR DE JUEGOS (EmulatorJS con EJS_gameData en memoria)
 function abrirJuegos(){
   document.getElementById('juegoOverlay').style.display='flex';
-  document.getElementById('juegoInfo').style.display='block';
-  document.getElementById('juegoInfo').innerHTML='Elegí la consola y cargá el archivo de tu juego.<br>Genesis: .md .bin .gen<br>Arcade: el .zip exacto del juego';
+  const info=document.getElementById('juegoInfo');
+  info.style.display='block';
+  info.innerHTML='Elegí la consola y cargá el archivo de tu juego.<br>Genesis: .md .bin .gen<br>Arcade: el .zip exacto del juego';
   if(window.speechSynthesis) speechSynthesis.cancel();
 }
 function cerrarJuegos(){
   document.getElementById('juegoOverlay').style.display='none';
   document.getElementById('juegoCont').innerHTML='';
   const prev=document.getElementById('ejsLoaderScript'); if(prev) prev.remove();
-  if(juegoUrl){ URL.revokeObjectURL(juegoUrl); juegoUrl=null; }
+  delete window.EJS_gameData;
 }
-function cargarJuego(inp){
+async function cargarJuego(inp){
   const f=inp.files[0]; if(!f) return; inp.value='';
   const core=document.getElementById('juegoCore').value;
+  const nombre=f.name||'rom';
   const ext=(f.name.split('.').pop()||'').toLowerCase();
   const info=document.getElementById('juegoInfo');
+
   if(core==='segaMD' && ext==='zip'){
     info.style.display='block';
     info.innerHTML='Para Sega Genesis usá una ROM descomprimida (<b>.md</b>, <b>.bin</b> o <b>.gen</b>).';
@@ -320,30 +322,41 @@ function cargarJuego(inp){
     info.innerHTML='Para Arcade cargá el archivo <b>.zip</b> del juego.';
     return;
   }
-  if(juegoUrl) URL.revokeObjectURL(juegoUrl);
-  juegoUrl=URL.createObjectURL(f);
-  const nombre=f.name.replace(/\.[^.]+$/,'').replace(/[^\w \-]/g,'')||'rom';
-  const cont=document.getElementById('juegoCont');
-  cont.innerHTML='<div id="game" style="width:100%;height:100%"></div>';
-  info.style.display='none';
 
-  window.EJS_player='#game';
-  window.EJS_core=core;
-  window.EJS_gameUrl=juegoUrl;
-  window.EJS_gameName=nombre;
-  window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
-  window.EJS_startOnLoaded=true;
-  window.EJS_AdUrl='';
+  info.style.display='block';
+  info.innerHTML='Leyendo archivo...';
 
-  const prev=document.getElementById('ejsLoaderScript'); if(prev) prev.remove();
-  const sc=document.createElement('script');
-  sc.id='ejsLoaderScript';
-  sc.src='https://cdn.emulatorjs.org/stable/data/loader.js';
-  sc.onerror=()=>{
+  try{
+    const buf=await f.arrayBuffer();
+    const datos=new Uint8Array(buf);
+    const cont=document.getElementById('juegoCont');
+    cont.innerHTML='<div id="game" style="width:100%;height:100%"></div>';
+    info.style.display='none';
+
+    window.EJS_player='#game';
+    window.EJS_core=core;
+    window.EJS_gameData=datos;
+    window.EJS_gameUrl=nombre;
+    window.EJS_gameName=nombre.replace(/\.[^.]+$/,'');
+    window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
+    window.EJS_startOnLoaded=true;
+    window.EJS_AdUrl='';
+
+    const prev=document.getElementById('ejsLoaderScript');
+    if(prev) prev.remove();
+
+    const sc=document.createElement('script');
+    sc.id='ejsLoaderScript';
+    sc.src='https://cdn.emulatorjs.org/stable/data/loader.js';
+    sc.onerror=()=>{
+      info.style.display='block';
+      info.innerHTML='Error al descargar EmulatorJS. Verificá conexión o compatibilidad del navegador.';
+    };
+    document.body.appendChild(sc);
+  }catch(err){
     info.style.display='block';
-    info.innerHTML='No se pudo cargar EmulatorJS desde el CDN. Revisá tu conexión.';
-  };
-  document.body.appendChild(sc);
+    info.innerHTML='No se pudo leer el archivo: '+(err.message||err);
+  }
 }
 // VOZ CON FIX DE MUTE
 let estadoNova='idle', voces=[], vozOn=localStorage.getItem('novavoz')!=='0', vozElegida=localStorage.getItem('novavoz_nombre')||'', hablando=false, escuchando=false, reconocedor=null;
