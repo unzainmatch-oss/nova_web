@@ -797,17 +797,17 @@ INSTR_TRADUCIR=(
     "Sos un traductor. Si el texto está en español, traducilo al inglés. Si está en otro idioma, traducilo al español rioplatense. "
     "Respondé solo con la traducción, sin comillas ni explicaciones."
 )
-MODELOS_CHAT=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-3.8-flash","gemini-2.5-flash-lite"]
+# gemini-2.5-flash-lite se quitó: da 404 NOT_FOUND en esta cuenta
+MODELOS_CHAT=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-3.8-flash"]
+# Filtros de Gemini bajados para insultos/cargadas (acoso y discurso de odio)
+SAFETY=[types.SafetySetting(category=c, threshold="BLOCK_ONLY_HIGH")
+        for c in ("HARM_CATEGORY_HARASSMENT","HARM_CATEGORY_HATE_SPEECH")]
 
 def generar(contents, instruccion):
     client=get_client(); errores=[]
     for m in MODELOS_CHAT:
         try:
-            try:
-                cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=1024,
-                    safety_settings=[types.SafetySetting(category="HARM_CATEGORY_HARASSMENT", threshold="BLOCK_ONLY_HIGH")])
-            except Exception:
-                cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=1024)
+            cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=1024, safety_settings=SAFETY)
             r=client.models.generate_content(model=m, contents=contents, config=cfg)
             if r.text: return r.text,""
             motivo="respuesta vacía"
@@ -859,7 +859,11 @@ def chat():
         if raw: partes.append(types.Part.from_bytes(data=raw, mime_type=mime))
         contents.append(types.Content(role="user", parts=partes))
         texto,ultimo=generar(contents, INSTRUCCION)
-        if texto is None: return jsonify({"text":f"Error modelos: {ultimo[:700]}"}),500
+        if texto is None:
+            if "SAFETY" in ultimo:
+                return jsonify({"text":"Eso no lo pude generar. Probá pedirlo de otra forma."})
+            return jsonify({"text":f"Error modelos: {ultimo[:700]}"}),500
+        texto=re.sub(r"</?p>","",texto)
         if "yamil" not in p.lower():
             texto=re.sub(r"[\s.,;:\-—]*Yamil[\s.!]*$","",texto.strip(),flags=re.IGNORECASE)
         return jsonify({"text":texto})
