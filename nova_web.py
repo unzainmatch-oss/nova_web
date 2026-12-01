@@ -293,16 +293,31 @@ def _clima_wttr(lugar):
     return (f"Clima en {nombre}: ahora {cc['temp_C']}°C, {desc}. Hoy máx {h[0]}°C, mín {h[1]}°C, probabilidad de lluvia {h[2]}%. "
             f"Mañana máx {m[0]}°C, mín {m[1]}°C, lluvia {m[2]}%.")
 
+def _clima_metno(c):
+    ua={"User-Agent":"NovaAsistente/1.0 (asistente personal)"}
+    lat,lon,nombre=-26.18,-58.17,"Formosa"
+    if c:
+        rg=requests.get("https://nominatim.openstreetmap.org/search",params={"q":c,"format":"json","limit":1},timeout=8,headers=ua)
+        rg.raise_for_status(); res=rg.json()
+        if not res: return f"Clima: no encontré la ciudad '{c}'."
+        lat,lon=float(res[0]["lat"]),float(res[0]["lon"]); nombre=(res[0].get("display_name") or c).split(",")[0]
+    r=requests.get("https://api.met.no/weatherapi/locationforecast/2.0/compact",params={"lat":round(lat,4),"lon":round(lon,4)},timeout=8,headers=ua)
+    r.raise_for_status(); ts=r.json()["properties"]["timeseries"]
+    ahora=ts[0]["data"]["instant"]["details"]["air_temperature"]
+    temps=[x["data"]["instant"]["details"]["air_temperature"] for x in ts[:24]]
+    sym=((ts[0]["data"].get("next_1_hours") or {}).get("summary") or {}).get("symbol_code","").replace("_"," ")
+    return f"Clima en {nombre}: ahora {ahora}°C ({sym}). Próximas 24 horas: máx {max(temps)}°C, mín {min(temps)}°C."
+
 def obtener_clima(prompt_usuario):
     if not any(k in prompt_usuario.lower() for k in ("clima","temperatura","lluvia","pronóstico","pronostico","llover")): return None
-    c=_ciudad_del_prompt(prompt_usuario)
-    for nombre,fn in (("open-meteo",lambda:_clima_openmeteo(c)),("wttr.in",lambda:_clima_wttr(c or "Formosa, Argentina"))):
+    c=_ciudad_del_prompt(prompt_usuario); errs=[]
+    for nombre,fn in (("open-meteo",lambda:_clima_openmeteo(c)),("wttr.in",lambda:_clima_wttr(c or "Formosa, Argentina")),("met.no",lambda:_clima_metno(c))):
         try:
             txt=fn()
             if txt: return txt
         except Exception as ex:
-            print(f"Fallo clima ({nombre}):", ex)
-    return "Clima: el servicio no respondió ahora, decile al usuario que lo intente de nuevo en un momento."
+            print(f"Fallo clima ({nombre}):", ex); errs.append(f"{nombre}: {str(ex)[:70]}")
+    return "Clima: ningún servicio respondió ahora ("+"; ".join(errs)+"). Decile al usuario el motivo técnico en una frase corta y que reintente."
 
 # ---------- YouTube ----------
 def buscar_youtube(q):
@@ -782,10 +797,10 @@ INSTR_TRADUCIR=(
     "Sos un traductor. Si el texto está en español, traducilo al inglés. Si está en otro idioma, traducilo al español rioplatense. "
     "Respondé solo con la traducción, sin comillas ni explicaciones."
 )
-MODELOS_CHAT=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-2.5-flash-lite","gemini-2.0-flash"]
+MODELOS_CHAT=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-3.8-flash","gemini-2.5-flash-lite"]
 
 def generar(contents, instruccion):
-    client=get_client(); ultimo=""
+    client=get_client(); errores=[]
     for m in MODELOS_CHAT:
         try:
             try:
@@ -795,8 +810,16 @@ def generar(contents, instruccion):
                 cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=1024)
             r=client.models.generate_content(model=m, contents=contents, config=cfg)
             if r.text: return r.text,""
-        except Exception as ex: ultimo=str(ex); print(f"Fallo {m}: {ultimo[:200]}")
-    return None,ultimo
+            motivo="respuesta vacía"
+            try:
+                br=getattr(getattr(r,"prompt_feedback",None),"block_reason",None)
+                if br: motivo=f"bloqueada ({br})"
+                elif r.candidates: motivo=f"sin texto ({r.candidates[0].finish_reason})"
+            except Exception: pass
+            errores.append(f"{m}: {motivo}"); print(f"Vacío {m}: {motivo}")
+        except Exception as ex:
+            msg=str(ex).replace("\n"," ")[:90]; errores.append(f"{m}: {msg}"); print(f"Fallo {m}: {msg}")
+    return None," | ".join(errores)
 
 @app.route("/api/chat", methods=["POST"])
 def chat():
@@ -812,7 +835,7 @@ def chat():
         if not p: return jsonify({"text":"Escribí algo"})
         if d.get("modo")=="traducir":
             texto,ultimo=generar([{"role":"user","parts":[{"text":p[:2000]}]}], INSTR_TRADUCIR)
-            if texto is None: return jsonify({"text":f"Error modelos: {ultimo[:300]}"}),500
+            if texto is None: return jsonify({"text":f"Error modelos: {ultimo[:700]}"}),500
             return jsonify({"text":texto.strip()})
         q=intencion_youtube(p)
         if q: return jsonify(resolver_youtube_desde_prompt(q))
@@ -836,7 +859,7 @@ def chat():
         if raw: partes.append(types.Part.from_bytes(data=raw, mime_type=mime))
         contents.append(types.Content(role="user", parts=partes))
         texto,ultimo=generar(contents, INSTRUCCION)
-        if texto is None: return jsonify({"text":f"Error modelos: {ultimo[:300]}"}),500
+        if texto is None: return jsonify({"text":f"Error modelos: {ultimo[:700]}"}),500
         if "yamil" not in p.lower():
             texto=re.sub(r"[\s.,;:\-—]*Yamil[\s.!]*$","",texto.strip(),flags=re.IGNORECASE)
         return jsonify({"text":texto})
