@@ -32,7 +32,7 @@ def obtener_hora_local():
 
 def gestionar_notas(prompt_usuario, uid):
     t=prompt_usuario.strip(); tl=t.lower()
-    for pat in (r"^(?:anota|anotá|guarda|guardá|recuérdame|recordame|crea una nota)\s+(?:que\s+)?(.+)$", r"^(?:nota\vert{}recordatorio)\s*:\s*(.+)$"):
+    for pat in (r"^(?:anota|anotá|guarda|guardá|recuérdame|recordame|crea una nota)\s+(?:que\s+)?(.+)$", r"^(?:nota|recordatorio)\s*:\s*(.+)$"):
         m=re.match(pat,t,flags=re.IGNORECASE)
         if m and m.group(1).strip():
             texto=m.group(1).strip(); ahora=datetime.now(ZONA_AR).strftime("%d/%m/%Y %H:%M")
@@ -291,7 +291,7 @@ async function enviar(){
   }catch(err){ th.remove(); setEstado('idle'); addMsg('Servidor despertando','bot'); }
   archivoBase64=null;
 }
-// EMULADOR DE JUEGOS (EmulatorJS con EJS_gameData en memoria)
+// EMULADOR DE JUEGOS (EmulatorJS dentro de un iframe limpio, ROM como URL blob:)
 function abrirJuegos(){
   document.getElementById('juegoOverlay').style.display='flex';
   const info=document.getElementById('juegoInfo');
@@ -302,13 +302,11 @@ function abrirJuegos(){
 function cerrarJuegos(){
   document.getElementById('juegoOverlay').style.display='none';
   document.getElementById('juegoCont').innerHTML='';
-  const prev=document.getElementById('ejsLoaderScript'); if(prev) prev.remove();
-  delete window.EJS_gameData;
+  if(window._romUrl){ URL.revokeObjectURL(window._romUrl); window._romUrl=null; }
 }
 async function cargarJuego(inp){
   const f=inp.files[0]; if(!f) return; inp.value='';
   const core=document.getElementById('juegoCore').value;
-  const nombre=f.name||'rom';
   const ext=(f.name.split('.').pop()||'').toLowerCase();
   const info=document.getElementById('juegoInfo');
 
@@ -322,37 +320,25 @@ async function cargarJuego(inp){
     info.innerHTML='Para Arcade cargá el archivo <b>.zip</b> del juego.';
     return;
   }
-
-  info.style.display='block';
-  info.innerHTML='Leyendo archivo...';
-
   try{
-    const buf=await f.arrayBuffer();
-    const datos=new Uint8Array(buf);
+    if(window._romUrl) URL.revokeObjectURL(window._romUrl);
+    window._romUrl=URL.createObjectURL(f);
+    const nombre=f.name.replace(/[^\w .-]/g,'')||('rom.'+ext);
     const cont=document.getElementById('juegoCont');
-    cont.innerHTML='<div id="game" style="width:100%;height:100%"></div>';
+    cont.innerHTML='';
     info.style.display='none';
-
-    window.EJS_player='#game';
-    window.EJS_core=core;
-    window.EJS_gameData=datos;
-    window.EJS_gameUrl=nombre;
-    window.EJS_gameName=nombre.replace(/\.[^.]+$/,'');
-    window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
-    window.EJS_startOnLoaded=true;
-    window.EJS_AdUrl='';
-
-    const prev=document.getElementById('ejsLoaderScript');
-    if(prev) prev.remove();
-
-    const sc=document.createElement('script');
-    sc.id='ejsLoaderScript';
-    sc.src='https://cdn.emulatorjs.org/stable/data/loader.js';
-    sc.onerror=()=>{
-      info.style.display='block';
-      info.innerHTML='Error al descargar EmulatorJS. Verificá conexión o compatibilidad del navegador.';
-    };
-    document.body.appendChild(sc);
+    const fr=document.createElement('iframe');
+    fr.style.cssText='width:100%;height:100%;border:none;background:#000';
+    fr.setAttribute('allow','autoplay; fullscreen; gamepad');
+    fr.srcdoc='<!DOCTYPE html><html><body style="margin:0;background:#000"><div id="game" style="width:100%;height:100vh"></div>'
+      +'<script>window.EJS_player="#game";'
+      +'window.EJS_core='+JSON.stringify(core)+';'
+      +'window.EJS_gameUrl='+JSON.stringify(window._romUrl)+';'
+      +'window.EJS_gameName='+JSON.stringify(nombre)+';'
+      +'window.EJS_pathtodata="https://cdn.emulatorjs.org/stable/data/";'
+      +'window.EJS_startOnLoaded=true;<\/script>'
+      +'<script src="https://cdn.emulatorjs.org/stable/data/loader.js"><\/script></body></html>';
+    cont.appendChild(fr);
   }catch(err){
     info.style.display='block';
     info.innerHTML='No se pudo leer el archivo: '+(err.message||err);
