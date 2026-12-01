@@ -1,5 +1,5 @@
 import os, base64, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math, ast, operator
-import subprocess, sys, tempfile, asyncio, struct, zlib, json
+import subprocess, sys, tempfile, asyncio, struct, zlib, json, html
 import xml.etree.ElementTree as ET
 from functools import lru_cache
 from datetime import datetime, timedelta
@@ -320,7 +320,22 @@ def obtener_clima(prompt_usuario):
     return "Clima: ningún servicio respondió ahora ("+"; ".join(errs)+"). Decile al usuario el motivo técnico en una frase corta y que reintente."
 
 # ---------- YouTube ----------
+YT_KEY=os.environ.get("YOUTUBE_API_KEY","")
+def _youtube_api(q):
+    r=requests.get("https://www.googleapis.com/youtube/v3/search",
+        params={"part":"snippet","q":q,"type":"video","maxResults":8,"regionCode":"AR","relevanceLanguage":"es","key":YT_KEY},timeout=8)
+    r.raise_for_status()
+    return [{"id":i["id"]["videoId"],"title":html.unescape(i["snippet"]["title"])}
+            for i in r.json().get("items",[]) if (i.get("id") or {}).get("videoId")]
+
 def buscar_youtube(q):
+    if YT_KEY:
+        try:
+            res=_youtube_api(q)
+            if res: return res
+        except Exception as ex:
+            print("Fallo YouTube API:", ex)
+    # Respaldo: leer la página (suele fallar desde Render)
     try:
         url="https://www.youtube.com/results?hl=es&search_query="+requests.utils.quote(q)
         r=requests.get(url,timeout=8,headers={"User-Agent":"Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36","Accept-Language":"es-AR,es;q=0.9","Cookie":"CONSENT=YES+1; SOCS=CAI"})
@@ -343,12 +358,13 @@ def buscar_youtube(q):
     except Exception as ex:
         print("Fallo youtube:", ex); return []
 def intencion_youtube(p):
-    m=re.match(r"^(?:pon[eé]me|pon[eé]|reproduc[ií]|reproduce|mostrame|busc[aá]me|busc[aá])\s+(.+)$", p.strip(), flags=re.IGNORECASE)
+    t=p.strip()
+    m=re.match(r"^(?:(?:me\s+)?(?:puedes|podes|podés|podrías|podrias)\s+)?(pon[eé]me|pon[eé]|poner(?:me)?|reproduc[ií]r?|reproduce|mostr[aá]r?me|mu[eé]strame|busc[aá]r?me|busc[aá]r?|busc[aá])\s+(.+)$", t, flags=re.IGNORECASE)
     if not m: return None
-    tl=p.lower()
-    if "youtube" not in tl and not tl.strip().startswith(("poneme ","ponéme ","reproducí ","reproduci ","reproduce ")): return None
-    if re.match(r"^(?:una?\s+)?(?:alarma|timer|temporizador|recordatorio|nota|lista)\b",m.group(1),flags=re.IGNORECASE): return None
-    q=re.sub(r"\s*(?:en|de|por)\s+youtube\s*$","",m.group(1),flags=re.IGNORECASE)
+    verbo=m.group(1).lower(); resto=m.group(2)
+    if "youtube" not in t.lower() and not verbo.startswith(("pon","reprod")): return None
+    if re.match(r"^(?:una?\s+)?(?:alarma|timer|temporizador|recordatorio|nota|lista)\b",resto,flags=re.IGNORECASE): return None
+    q=re.sub(r"\b(?:en|de|por|a)\s+youtube\b","",resto,flags=re.IGNORECASE)
     q=re.sub(r"youtube","",q,flags=re.IGNORECASE).strip()
     return q or None
 def resolver_youtube_desde_prompt(prompt):
