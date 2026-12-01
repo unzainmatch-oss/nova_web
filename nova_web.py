@@ -248,7 +248,7 @@ input[type=text]{flex:1;min-width:0;background:#1a212b;border:1px solid #2a3441;
 #juegoCont{flex:1;min-height:0;position:relative;background:#000}
 </style></head><body>
 <div class="header"><b>NOVA V32</b><button style="background:#3b82f6;border:none;padding:8px 14px;border-radius:12px;color:#e2e8f0" onclick="var k=localStorage.getItem('novakey');localStorage.clear();if(k)localStorage.setItem('novakey',k);localStorage.setItem('novamodo','chat');location.reload()">Borrar</button></div>
-<div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button><button class="tool-btn" onclick="abrirJuegos()">Juegos</button><select id="vozSelect" style="background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:6px;max-width:130px"></select></div>
+<div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button><button class="tool-btn" onclick="location.href='/juego'">Juegos</button><select id="vozSelect" style="background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:6px;max-width:130px"></select></div>
 <div id="reactorWrap"><canvas id="reactor" width="240" height="240"></canvas></div>
 <div id="chat" class="chat"></div>
 <div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" id="bulbBtn" onclick="prenderYSalir()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">video</div></div></div>
@@ -413,6 +413,60 @@ window.onload=()=>{
 };
 </script></body></html>
 """
+
+
+JUEGO_HTML = r"""
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova Juegos</title>
+<style>
+body{background:#000;color:#e2e8f0;font-family:sans-serif;margin:0}
+.top{position:fixed;top:0;left:0;right:0;height:56px;display:flex;gap:8px;padding:8px;box-sizing:border-box;background:#181b22;border-bottom:1px solid #2a3441;align-items:center;z-index:5}
+.top select,.top button,.top a{background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:8px 12px;font-size:14px;text-decoration:none}
+#info{position:fixed;top:56px;left:0;right:0;z-index:4;background:rgba(15,17,21,.92);font-size:13px;padding:8px;white-space:pre-wrap;display:block}
+#cont{position:fixed;top:56px;left:0;right:0;bottom:0;background:#000}
+</style></head><body>
+<div class="top"><a href="/">◀ Nova</a><select id="core"><option value="segaMD">Sega Genesis</option><option value="arcade">Arcade</option></select><input type="file" id="f" style="display:none" onchange="cargar(this)"><button onclick="document.getElementById('f').click()">📁 Elegir juego</button></div>
+<div id="info">Elegí la consola y cargá tu juego.
+Genesis: .md .bin .gen (sin comprimir)
+Esta página es liviana a propósito: cerrá otras pestañas antes de jugar.</div>
+<div id="cont"></div>
+<script>
+const info=document.getElementById('info'); const log=[];
+function mostrar(){ info.style.display='block'; info.innerText=log.slice(-10).join('\n'); }
+console.error=(function(oe){ return function(){ try{ log.push('ERR: '+Array.from(arguments).map(x=>String(x&&x.message||x)).join(' ').slice(0,160)); mostrar(); }catch(e){} oe.apply(console,arguments); }; })(console.error);
+window.addEventListener('error',ev=>{ log.push('ERR: '+(ev.message||'script')); mostrar(); });
+window.addEventListener('unhandledrejection',ev=>{ log.push('ERR: '+String(ev.reason&&ev.reason.message||ev.reason).slice(0,160)); mostrar(); });
+let cargado=false;
+async function cargar(inp){
+  const f=inp.files[0]; if(!f) return; inp.value='';
+  if(cargado){ location.reload(); return; }
+  const core=document.getElementById('core').value;
+  const ext=(f.name.split('.').pop()||'').toLowerCase();
+  log.length=0;
+  if(core==='segaMD' && ext==='zip'){ log.push('Para Genesis usá una ROM descomprimida (.md .bin .gen).'); mostrar(); return; }
+  if(core==='arcade' && ext!=='zip'){ log.push('Para Arcade cargá el .zip del juego.'); mostrar(); return; }
+  log.push('Archivo: '+f.name+' ('+Math.round(f.size/1024)+' KB)');
+  const url=URL.createObjectURL(f);
+  const nombre=f.name.replace(/[^\w .-]/g,'')||('rom.'+ext);
+  document.getElementById('cont').innerHTML='<div id="game" style="width:100%;height:100%"></div>';
+  window.EJS_player='#game';
+  window.EJS_core=core;
+  window.EJS_gameUrl=url;
+  window.EJS_gameName=nombre;
+  window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
+  window.EJS_startOnLoaded=true;
+  window.EJS_threads=false;
+  window.EJS_onGameStart=()=>{ info.style.display='none'; };
+  const sc=document.createElement('script');
+  sc.src='https://cdn.emulatorjs.org/stable/data/loader.js';
+  sc.onerror=()=>{ log.push('ERR: no se pudo cargar loader.js'); mostrar(); };
+  document.body.appendChild(sc);
+  cargado=true; log.push('Cargando emulador...'); mostrar();
+}
+</script></body></html>
+"""
+
+@app.route("/juego")
+def juego(): return JUEGO_HTML
 
 @app.route("/")
 def index(): return render_template_string(HTML)
