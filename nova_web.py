@@ -291,7 +291,7 @@ async function enviar(){
   }catch(err){ th.remove(); setEstado('idle'); addMsg('Servidor despertando','bot'); }
   archivoBase64=null;
 }
-// EMULADOR DE JUEGOS (EmulatorJS dentro de un iframe limpio, ROM como URL blob:)
+// EMULADOR DE JUEGOS (EmulatorJS en la página, ROM como URL blob:)
 function abrirJuegos(){
   document.getElementById('juegoOverlay').style.display='flex';
   const info=document.getElementById('juegoInfo');
@@ -300,16 +300,18 @@ function abrirJuegos(){
   if(window.speechSynthesis) speechSynthesis.cancel();
 }
 function cerrarJuegos(){
+  const hayJuego=!!window._romUrl;
   document.getElementById('juegoOverlay').style.display='none';
   document.getElementById('juegoCont').innerHTML='';
   if(window._romUrl){ URL.revokeObjectURL(window._romUrl); window._romUrl=null; }
+  if(hayJuego) location.reload(); // EmulatorJS no se reinicia limpio: recargamos
 }
 async function cargarJuego(inp){
   const f=inp.files[0]; if(!f) return; inp.value='';
   const core=document.getElementById('juegoCore').value;
   const ext=(f.name.split('.').pop()||'').toLowerCase();
   const info=document.getElementById('juegoInfo');
-
+  if(window._romUrl){ info.style.display='block'; info.innerHTML='Tocá ✖ Cerrar y volvé a abrir Juegos para cargar otro juego.'; return; }
   if(core==='segaMD' && ext==='zip'){
     info.style.display='block';
     info.innerHTML='Para Sega Genesis usá una ROM descomprimida (<b>.md</b>, <b>.bin</b> o <b>.gen</b>).';
@@ -321,24 +323,27 @@ async function cargarJuego(inp){
     return;
   }
   try{
-    if(window._romUrl) URL.revokeObjectURL(window._romUrl);
     window._romUrl=URL.createObjectURL(f);
     const nombre=f.name.replace(/[^\w .-]/g,'')||('rom.'+ext);
     const cont=document.getElementById('juegoCont');
-    cont.innerHTML='';
-    info.style.display='none';
-    const fr=document.createElement('iframe');
-    fr.style.cssText='width:100%;height:100%;border:none;background:#000';
-    fr.setAttribute('allow','autoplay; fullscreen; gamepad');
-    fr.srcdoc='<!DOCTYPE html><html><body style="margin:0;background:#000"><div id="game" style="width:100%;height:100vh"></div>'
-      +'<script>window.EJS_player="#game";'
-      +'window.EJS_core='+JSON.stringify(core)+';'
-      +'window.EJS_gameUrl='+JSON.stringify(window._romUrl)+';'
-      +'window.EJS_gameName='+JSON.stringify(nombre)+';'
-      +'window.EJS_pathtodata="https://cdn.emulatorjs.org/stable/data/";'
-      +'window.EJS_startOnLoaded=true;<\/script>'
-      +'<script src="https://cdn.emulatorjs.org/stable/data/loader.js"><\/script></body></html>';
-    cont.appendChild(fr);
+    cont.innerHTML='<div id="game" style="position:absolute;top:0;left:0;right:0;bottom:0"></div>';
+    info.style.display='block';
+    info.innerHTML='Cargando emulador... (puede tardar 10-30 s la primera vez)';
+
+    window.EJS_player='#game';
+    window.EJS_core=core;
+    window.EJS_gameUrl=window._romUrl;
+    window.EJS_gameName=nombre;
+    window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
+    window.EJS_startOnLoaded=true;
+    window.EJS_threads=false;
+    window.EJS_onGameStart=()=>{ info.style.display='none'; };
+
+    const sc=document.createElement('script');
+    sc.src='https://cdn.emulatorjs.org/stable/data/loader.js';
+    sc.onerror=()=>{ info.style.display='block'; info.innerHTML='No se pudo descargar EmulatorJS. Revisá la conexión.'; };
+    document.body.appendChild(sc);
+    setTimeout(()=>{ if(info.style.display!=='none' && window._romUrl){ info.innerHTML='Sigue sin arrancar. Probá otra ROM .md/.bin o actualizá Chrome.'; } },45000);
   }catch(err){
     info.style.display='block';
     info.innerHTML='No se pudo leer el archivo: '+(err.message||err);
