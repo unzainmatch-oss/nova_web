@@ -499,15 +499,19 @@ body{background:#0f1115;color:#e2e8f0;font-family:sans-serif;margin:0}
 .cine-box-tag{font-size:12px;font-weight:bold;letter-spacing:1px;color:#3b82f6;margin-bottom:6px}
 .cine-box-sub{font-size:14px;color:#94a3b8}
 .bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:#181b22;border-top:1px solid #2a3441}
-input[type=text]{flex:1;background:#1a212b;border:1px solid #2a3441;border-radius:12px;padding:10px;color:#e2e8f0}
+input[type=text]{flex:1;min-width:0;background:#1a212b;border:1px solid #2a3441;border-radius:12px;padding:10px;color:#e2e8f0}
 input[type=text]:focus{outline:none;border-color:#3b82f6}
 .time{font-size:11px;color:#94a3b8;text-align:right;margin-top:4px}
+#reactorWrap{display:flex;justify-content:center;padding:6px 0;background:#0f1115}
+#reactor{width:120px;height:120px}
+.mic-on{background:#ef4444!important}
 </style></head><body>
 <div class="header"><b>NOVA V32</b><button style="background:#3b82f6;border:none;padding:8px 14px;border-radius:12px;color:#e2e8f0;cursor:pointer" onclick="var k=localStorage.getItem('novakey');localStorage.clear();if(k)localStorage.setItem('novakey',k);localStorage.setItem('novamodo','chat');location.reload()">Borrar</button></div>
 <div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button></div>
+<div id="reactorWrap"><canvas id="reactor" width="240" height="240"></canvas></div>
 <div id="chat" class="chat"></div>
 <div id="cinemaOverlay"><div class="cine-top"><div class="bulb-btn" id="bulbBtn" onclick="prenderYSalir()">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div><div class="cine-info"><div class="cine-title" id="cineTitle">pete vs vengadores</div><div class="cine-btn cine-btn-blue">🎬 CINE</div><div class="cine-btn cine-btn-pink" onclick="document.getElementById('cinemaOverlay').requestFullscreen()">⛶ LLENO</div><div class="cine-box"><div class="cine-box-tag">⚡ MODO CINE ACTIVO</div><div class="cine-box-sub" id="cineSub">Toca la bombilla arriba para volver al chat.</div></div></div></div>
-<div class="bar"><input type="file" id="file" accept="image/*,.wav,.obj,.stl,.bin" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 14px;border:none;cursor:pointer">📷</button><input id="txt" type="text" placeholder="Buscar..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 16px;border:none;cursor:pointer">></button></div>
+<div class="bar"><input type="file" id="file" accept="image/*,.wav,.obj,.stl,.bin" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:none;cursor:pointer">📷</button><button id="micBtn" onclick="toggleEscucha()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:none;cursor:pointer">🎤</button><button id="vozBtn" onclick="toggleVoz()" style="background:#1a212b;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:1px solid #2a3441;cursor:pointer">🔊</button><input id="txt" type="text" placeholder="Buscar..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 16px;border:none;cursor:pointer">></button></div>
 <script>
 let archivoBase64=null, modo=localStorage.getItem('novamodo')||'chat', historial=[];
 try{ historial=JSON.parse(localStorage.getItem('hist')||'[]'); }catch(e){ historial=[]; }
@@ -560,20 +564,88 @@ async function enviar(){
   let e=modo==='vikingo'?'/api/generate':(modo==='chat'?'/api/chat':'/api/youtube');
   const th=document.createElement('div'); th.className='msg bot thinking'; th.innerHTML='Nova está pensando<span class="dots"></span>';
   document.getElementById('chat').appendChild(th); window.scrollTo(0,document.body.scrollHeight);
+  setEstado('pensando');
   try{
     const r=await fetch(e,{method:'POST',headers:headers,body:JSON.stringify({prompt:t,image:archivoBase64,history:(modo==='chat'?historial:[])})});
     const data=await r.json();
     th.remove();
     if(r.status===401) localStorage.removeItem('novakey');
     addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null);
+    setEstado('idle'); if(data.text) hablar(limpiarTexto(data.text));
     if(modo==='chat' && r.ok && data.text && !data.text.startsWith('Error')){
       historial.push({role:'user',text:t||'[foto]'},{role:'model',text:data.text});
       historial=historial.slice(-20);
       localStorage.setItem('hist',JSON.stringify(historial));
     }
-  }catch(err){ th.remove(); addMsg('El servidor está despertando o tardó mucho. Espera unos segundos y vuelve a intentar.','bot'); }
+  }catch(err){ setEstado('idle'); th.remove(); addMsg('El servidor está despertando o tardó mucho. Espera unos segundos y vuelve a intentar.','bot'); }
   archivoBase64=null;
 }
+
+let estadoNova='idle', colorNova='#3b82f6', vozOn=localStorage.getItem('novavoz')!=='0', reconocedor=null, escuchando=false;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+function setEstado(e){ estadoNova=e; }
+
+(function(){
+  const c=document.getElementById('reactor'), g=c.getContext('2d'); let t=0;
+  function dibujar(){
+    t+=0.02;
+    const w=c.width, cx=w/2, cy=w/2;
+    const col={idle:colorNova,escuchando:'#22c55e',pensando:'#f59e0b',hablando:'#ef4444'}[estadoNova]||colorNova;
+    const v={idle:0.5,escuchando:1.5,pensando:3,hablando:2}[estadoNova]||0.5;
+    const pulso=1+0.06*Math.sin(t*v*3);
+    g.clearRect(0,0,w,w);
+    g.shadowColor=col; g.shadowBlur=18; g.strokeStyle=col; g.lineWidth=3;
+    for(let i=0;i<3;i++){
+      const r=(40+i*26)*pulso;
+      const ang=t*v*(i%2?-1:1)+i;
+      g.beginPath(); g.arc(cx,cy,r,ang,ang+Math.PI*1.3); g.stroke();
+    }
+    g.beginPath(); g.arc(cx,cy,18*pulso,0,Math.PI*2);
+    g.fillStyle=col; g.globalAlpha=0.85; g.fill(); g.globalAlpha=1;
+    requestAnimationFrame(dibujar);
+  }
+  dibujar();
+})();
+
+function hablar(texto){
+  if(!vozOn||!window.speechSynthesis||!texto) return;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(String(texto).replace(/https?:\/\/\S+/g,'').slice(0,600));
+  u.lang='es-AR';
+  u.onstart=()=>setEstado('hablando');
+  u.onend=()=>setEstado('idle');
+  u.onerror=()=>setEstado('idle');
+  speechSynthesis.speak(u);
+}
+
+function toggleVoz(){
+  vozOn=!vozOn;
+  localStorage.setItem('novavoz',vozOn?'1':'0');
+  document.getElementById('vozBtn').innerText=vozOn?'🔊':'🔇';
+  if(!vozOn&&window.speechSynthesis) speechSynthesis.cancel();
+}
+
+function toggleEscucha(){
+  if(!SR){ addMsg('Este navegador no soporta reconocimiento de voz. Usa Chrome.','bot',null,null,null,null,false); return; }
+  if(escuchando){ reconocedor.stop(); return; }
+  if(window.speechSynthesis) speechSynthesis.cancel();
+  const mic=document.getElementById('micBtn');
+  reconocedor=new SR();
+  reconocedor.lang='es-AR';
+  reconocedor.interimResults=false;
+  reconocedor.onstart=()=>{ escuchando=true; setEstado('escuchando'); mic.classList.add('mic-on'); };
+  reconocedor.onend=()=>{ escuchando=false; if(estadoNova==='escuchando') setEstado('idle'); mic.classList.remove('mic-on'); };
+  reconocedor.onerror=()=>{ escuchando=false; setEstado('idle'); mic.classList.remove('mic-on'); };
+  reconocedor.onresult=e=>{
+    const txt=e.results[0][0].transcript;
+    document.getElementById('txt').value=txt;
+    enviar();
+  };
+  reconocedor.start();
+}
+
+document.getElementById('vozBtn').innerText=vozOn?'🔊':'🔇';
+
 window.onload=()=>{
   try{ localStorage.removeItem('chat'); }catch(e){}
   if(mensajes.length===0){ addMsg('Hola señor, como esta hoy','bot',null,null,null,null,false); }
