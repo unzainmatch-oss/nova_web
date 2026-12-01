@@ -32,7 +32,7 @@ def obtener_hora_local():
 
 def gestionar_notas(prompt_usuario, uid):
     t=prompt_usuario.strip(); tl=t.lower()
-    for pat in (r"^(?:anota|anotá|guarda|guardá|recuérdame|recordame|crea una nota)\s+(?:que\s+)?(.+)$", r"^(?:nota|recordatorio)\s*:\s*(.+)$"):
+    for pat in (r"^(?:anota|anotá|guarda|guardá|recuérdame|recordame|crea una nota)\s+(?:que\s+)?(.+)$", r"^(?:nota\vert{}recordatorio)\s*:\s*(.+)$"):
         m=re.match(pat,t,flags=re.IGNORECASE)
         if m and m.group(1).strip():
             texto=m.group(1).strip(); ahora=datetime.now(ZONA_AR).strftime("%d/%m/%Y %H:%M")
@@ -245,8 +245,7 @@ input[type=text]{flex:1;min-width:0;background:#1a212b;border:1px solid #2a3441;
 .juego-top{display:flex;gap:8px;padding:8px;background:#181b22;border-bottom:1px solid #2a3441;align-items:center;flex-wrap:wrap}
 .juego-top select{background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:8px}
 #juegoInfo{padding:20px;text-align:center;color:#94a3b8;line-height:1.5}
-#juegoCont{flex:1;min-height:0}
-#juegoCont iframe{width:100%;height:100%;border:none;background:#000}
+#juegoCont{flex:1;min-height:0;position:relative;background:#000}
 </style></head><body>
 <div class="header"><b>NOVA V32</b><button style="background:#3b82f6;border:none;padding:8px 14px;border-radius:12px;color:#e2e8f0" onclick="var k=localStorage.getItem('novakey');localStorage.clear();if(k)localStorage.setItem('novakey',k);localStorage.setItem('novamodo','chat');location.reload()">Borrar</button></div>
 <div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button><button class="tool-btn" onclick="abrirJuegos()">Juegos</button><select id="vozSelect" style="background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:6px;max-width:130px"></select></div>
@@ -292,29 +291,59 @@ async function enviar(){
   }catch(err){ th.remove(); setEstado('idle'); addMsg('Servidor despertando','bot'); }
   archivoBase64=null;
 }
-// EMULADOR DE JUEGOS (EmulatorJS, corre todo en el navegador con tu propio archivo)
+// EMULADOR DE JUEGOS (EmulatorJS cargado directo en el contenedor)
 let juegoUrl=null;
-function abrirJuegos(){ document.getElementById('juegoOverlay').style.display='flex'; if(window.speechSynthesis) speechSynthesis.cancel(); }
+function abrirJuegos(){
+  document.getElementById('juegoOverlay').style.display='flex';
+  document.getElementById('juegoInfo').style.display='block';
+  document.getElementById('juegoInfo').innerHTML='Elegí la consola y cargá el archivo de tu juego.<br>Genesis: .md .bin .gen<br>Arcade: el .zip exacto del juego';
+  if(window.speechSynthesis) speechSynthesis.cancel();
+}
 function cerrarJuegos(){
   document.getElementById('juegoOverlay').style.display='none';
   document.getElementById('juegoCont').innerHTML='';
-  document.getElementById('juegoInfo').style.display='block';
+  const prev=document.getElementById('ejsLoaderScript'); if(prev) prev.remove();
   if(juegoUrl){ URL.revokeObjectURL(juegoUrl); juegoUrl=null; }
 }
 function cargarJuego(inp){
   const f=inp.files[0]; if(!f) return; inp.value='';
   const core=document.getElementById('juegoCore').value;
+  const ext=(f.name.split('.').pop()||'').toLowerCase();
+  const info=document.getElementById('juegoInfo');
+  if(core==='segaMD' && ext==='zip'){
+    info.style.display='block';
+    info.innerHTML='Para Sega Genesis usá una ROM descomprimida (<b>.md</b>, <b>.bin</b> o <b>.gen</b>).';
+    return;
+  }
+  if(core==='arcade' && ext!=='zip'){
+    info.style.display='block';
+    info.innerHTML='Para Arcade cargá el archivo <b>.zip</b> del juego.';
+    return;
+  }
   if(juegoUrl) URL.revokeObjectURL(juegoUrl);
   juegoUrl=URL.createObjectURL(f);
-  const nombre=f.name.replace(/\.[^.]+$/,'').replace(/[^\w \-]/g,'');
-  const cont=document.getElementById('juegoCont'); cont.innerHTML='';
-  document.getElementById('juegoInfo').style.display='none';
-  const fr=document.createElement('iframe');
-  fr.setAttribute('allow','autoplay; fullscreen; gamepad');
-  fr.srcdoc='<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#000"><div style="width:100%;height:100vh"><div id="game"></div></div><script>'
-    +'EJS_player="#game";EJS_core='+JSON.stringify(core)+';EJS_gameUrl='+JSON.stringify(juegoUrl)+';EJS_gameName='+JSON.stringify(nombre)+';EJS_pathtodata="https://cdn.emulatorjs.org/stable/data/";EJS_startOnLoaded=true;'
-    +'<\/script><script src="https://cdn.emulatorjs.org/stable/data/loader.js"><\/script></body></html>';
-  cont.appendChild(fr);
+  const nombre=f.name.replace(/\.[^.]+$/,'').replace(/[^\w \-]/g,'')||'rom';
+  const cont=document.getElementById('juegoCont');
+  cont.innerHTML='<div id="game" style="width:100%;height:100%"></div>';
+  info.style.display='none';
+
+  window.EJS_player='#game';
+  window.EJS_core=core;
+  window.EJS_gameUrl=juegoUrl;
+  window.EJS_gameName=nombre;
+  window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
+  window.EJS_startOnLoaded=true;
+  window.EJS_AdUrl='';
+
+  const prev=document.getElementById('ejsLoaderScript'); if(prev) prev.remove();
+  const sc=document.createElement('script');
+  sc.id='ejsLoaderScript';
+  sc.src='https://cdn.emulatorjs.org/stable/data/loader.js';
+  sc.onerror=()=>{
+    info.style.display='block';
+    info.innerHTML='No se pudo cargar EmulatorJS desde el CDN. Revisá tu conexión.';
+  };
+  document.body.appendChild(sc);
 }
 // VOZ CON FIX DE MUTE
 let estadoNova='idle', voces=[], vozOn=localStorage.getItem('novavoz')!=='0', vozElegida=localStorage.getItem('novavoz_nombre')||'', hablando=false, escuchando=false, reconocedor=null;
