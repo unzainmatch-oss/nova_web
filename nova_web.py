@@ -1,4 +1,4 @@
-import os, base64, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math, ast
+import os, base64, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math, ast, operator
 import subprocess, sys, tempfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -11,6 +11,8 @@ app = Flask(__name__)
 ZONA_AR = ZoneInfo("America/Argentina/Buenos_Aires")
 DB_PATH = os.environ.get("NOVA_DB_PATH", "/tmp/nova_notas.db")
 UA = {"User-Agent": "Mozilla/5.0 (compatible; NovaV32/1.0)"}
+# La ejecución de código es riesgosa en un servidor público. Queda apagada salvo que pongas NOVA_ALLOW_CODE=1 en Render.
+PERMITIR_CODIGO = os.environ.get("NOVA_ALLOW_CODE", "0") == "1"
 
 def db(sql, params=(), modo=None):
     conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=10)
@@ -55,21 +57,57 @@ def analizar_serie_predictiva(p):
     prom=statistics.mean(vals); pend=(vals[-1]-vals[0])/len(vals)
     return f"Análisis n={len(vals)} prom={round(prom,2)} tendencia={'alza' if pend>0 else 'baja'}"
 
-_SANDBOX_NAMES={"pi":math.pi,"sqrt":math.sqrt,"mean":statistics.mean,"min":min,"max":max,"abs":abs,"round":round}
+# ---------- Calculadora segura (sin eval) ----------
+_OPS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.Mod: operator.mod, ast.FloorDiv: operator.floordiv,
+    ast.Pow: operator.pow,
+}
+_UNARIOS = {ast.USub: operator.neg, ast.UAdd: operator.pos}
+_CONSTANTES = {"pi": math.pi, "e": math.e}
+_FUNCS = {
+    "sqrt": math.sqrt, "abs": abs, "round": round, "min": min, "max": max,
+    "mean": lambda *a: statistics.mean(a),
+}
+
+def _eval_nodo(n):
+    if isinstance(n, ast.Expression): return _eval_nodo(n.body)
+    if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
+        return n.value
+    if isinstance(n, ast.Name) and n.id in _CONSTANTES: return _CONSTANTES[n.id]
+    if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
+        a = _eval_nodo(n.left); b = _eval_nodo(n.right)
+        if isinstance(n.op, ast.Pow) and (abs(b) > 100 or abs(a) > 1e6):
+            raise ValueError("potencia demasiado grande")
+        return _OPS[type(n.op)](a, b)
+    if isinstance(n, ast.UnaryOp) and type(n.op) in _UNARIOS:
+        return _UNARIOS[type(n.op)](_eval_nodo(n.operand))
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _FUNCS and not n.keywords:
+        return _FUNCS[n.func.id](*[_eval_nodo(x) for x in n.args])
+    raise ValueError("expresión no permitida")
+
 def ejecutar_sandbox_seguro(p):
     if not any(k in p.lower() for k in ("calcula","resuelve","formula")): return None
     try:
-        expr=p.split(":")[-1].strip().replace("^","**")[:100]
-        val=eval(expr, {"__builtins__":{}}, _SANDBOX_NAMES)
+        if ":" in p: expr = p.split(":")[-1]
+        else: expr = re.sub(r"^\s*(calcula|resuelve|formula)\w*\s*", "", p, flags=re.IGNORECASE)
+        expr = expr.strip().replace("^", "**").replace(",", ".")[:100]
+        val = _eval_nodo(ast.parse(expr, mode="eval"))
         return f"Cálculo: {expr} = {val}"
-    except: return None
+    except Exception:
+        return None
 
-_IMPORTS_PROHIBIDOS={"os","sys","subprocess","socket","requests","urllib","pickle","sqlite3"}
+# ---------- Ejecución de código (desactivada por defecto) ----------
+_IMPORTS_PROHIBIDOS={"os","sys","subprocess","socket","requests","urllib","pickle","sqlite3","importlib","ctypes","shutil","builtins"}
+_LLAMADAS_PROHIBIDAS={"__import__","eval","exec","compile","open","getattr","setattr","delattr","globals","locals","vars"}
 def analizar_estatico_python(codigo):
-    try: ast.parse(codigo)
+    try: arbol=ast.parse(codigo)
     except SyntaxError as ex: return {"ok":False,"detalle":f"SyntaxError {ex.lineno}: {ex.msg}"}
-    for nodo in ast.walk(ast.parse(codigo)):
+    for nodo in ast.walk(arbol):
         if isinstance(nodo, ast.Import) and any(a.name.split(".")[0] in _IMPORTS_PROHIBIDOS for a in nodo.names): return {"ok":False,"detalle":"Import prohibido"}
+        if isinstance(nodo, ast.ImportFrom) and (nodo.module or "").split(".")[0] in _IMPORTS_PROHIBIDOS: return {"ok":False,"detalle":"Import prohibido"}
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id in _LLAMADAS_PROHIBIDAS: return {"ok":False,"detalle":f"Llamada prohibida: {nodo.func.id}"}
+        if isinstance(nodo, ast.Attribute) and nodo.attr.startswith("__"): return {"ok":False,"detalle":"Atributo prohibido"}
     return {"ok":True}
 def _limites_proceso():
     try:
@@ -126,33 +164,44 @@ def resolver_youtube_desde_prompt(prompt):
         if res: return {"text":f"{len(res)} videos","videos":res}
     return {"text":"Escribí que buscar"}
 
+# ---------- Clima (con errores visibles en los logs de Render) ----------
 def obtener_clima(prompt_usuario):
     if not any(k in prompt_usuario.lower() for k in ("clima","temperatura","lluvia")): return None
     try:
         url="https://api.open-meteo.com/v1/forecast?latitude=-26.18&longitude=-58.17&current=temperature_2m,weather_code&timezone=auto"
-        r=requests.get(url,timeout=6); cur=(r.json() or {}).get("current") or {}
-        if "temperature_2m" in cur: return f"Clima Formosa: {cur.get('temperature_2m')}°C"
-    except: return None
+        r=requests.get(url,timeout=6, headers=UA); r.raise_for_status()
+        cur=(r.json() or {}).get("current") or {}
+        if "temperature_2m" in cur:
+            return f"Clima actual en Formosa: {cur['temperature_2m']}°C."
+        print("Clima: respuesta sin temperature_2m:", str(cur)[:200])
+    except Exception as ex:
+        print("Fallo clima:", ex)
+    return "Clima: el servicio no respondió ahora, decile al usuario que lo intente de nuevo en un momento."
+
 def obtener_wikipedia(p):
     if not p.lower().startswith(("que es ","qué es ","wikipedia ")): return None
     try:
-        tema=p.split(" ",2)[-1]; r=requests.get("https://es.wikipedia.org/api/rest_v1/page/summary/"+requests.utils.quote(tema),timeout=6)
+        tema=p.split(" ",2)[-1]; r=requests.get("https://es.wikipedia.org/api/rest_v1/page/summary/"+requests.utils.quote(tema),timeout=6, headers=UA)
         ex=(r.json() or {}).get("extract","")[:800]
         if ex: return f"Wikipedia: {ex}"
-    except: return None
+    except Exception as ex:
+        print("Fallo wikipedia:", ex)
+    return None
 def obtener_cotizaciones(p):
     if "dolar" not in p.lower() and "dólar" not in p.lower(): return None
     try:
-        r=requests.get("https://dolarapi.com/v1/dolares",timeout=6); items=r.json()[:4]
+        r=requests.get("https://dolarapi.com/v1/dolares",timeout=6, headers=UA); r.raise_for_status(); items=r.json()[:4]
         return "Dólar: "+" | ".join([f"{i['nombre']}: ${i['venta']}" for i in items])
-    except: return None
+    except Exception as ex:
+        print("Fallo dólar:", ex)
+        return "Dólar: el servicio no respondió ahora."
 
 SECRET=os.environ.get("NOVA_SECRET",""); ADMIN=os.environ.get("ADMIN_KEY",""); REVOCADAS=set(x.strip() for x in os.environ.get("REVOKED_KEYS","").split(",") if x.strip()); USOS={}
 def _firmar(idk): return hmac.new(SECRET.encode(), idk.encode(), hashlib.sha256).hexdigest()[:20]
 def crear_key(nombre): nombre=re.sub(r"[^a-z0-9]","",str(nombre).lower())[:12] or "user"; idk=nombre+"-"+secrets.token_hex(4); return "nova-"+idk+"-"+_firmar(idk)
 def key_valida(k):
     if not SECRET or not k or not k.startswith("nova-"): return None
-    partes=k[5:].split("-"); 
+    partes=k[5:].split("-");
     if len(partes)!=3: return None
     idk=partes[0]+"-"+partes[1]
     if not hmac.compare_digest(partes[2].encode(), _firmar(idk).encode()): return None
@@ -330,8 +379,14 @@ def get_client():
     if _client is None: _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=20000))
     return _client
 
-# FIX: sin firma "Yamil" al final; solo lo menciona si preguntan por el creador
-INSTRUCCION="Eres Nova, seria, precisa. Respuestas cortas, sin LaTeX. Nunca firmes ni agregues nombres al final de una respuesta. Solo si te preguntan quién te creó, respondé que fue Yamil."
+INSTRUCCION=(
+    "Eres Nova, seria, precisa. Respuestas cortas, sin LaTeX. "
+    "Nunca firmes ni agregues nombres al final de una respuesta. "
+    "Solo si te preguntan quién te creó, respondé que fue Yamil. "
+    "Cada mensaje puede traer un bloque [DATOS EN TIEMPO REAL] con la hora, el clima, el dólar, notas o cálculos ya consultados por el sistema. "
+    "Usá esos datos para responder y NUNCA digas que no tenés acceso a internet ni a datos en tiempo real. "
+    "Si un dato indica que el servicio no respondió, decilo brevemente y sugerí reintentar."
+)
 MODELOS_CHAT=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-2.5-flash-lite","gemini-2.0-flash"]
 
 @app.route("/api/chat", methods=["POST"])
@@ -343,6 +398,8 @@ def chat():
         p=str(d.get("prompt","")).strip()
         if not p: return jsonify({"text":"Escribí algo"})
         if any(g in p.lower() for g in ("prueba este código","ejecuta este código")):
+            if not PERMITIR_CODIGO:
+                return jsonify({"text":"La ejecución de código está desactivada en este servidor."})
             return jsonify({"text":resolver_con_sandbox(get_client(), p)})
         extras=[obtener_hora_local()]
         for fn in (lambda: ejecutar_sandbox_seguro(p), lambda: gestionar_notas(p,idk), lambda: obtener_clima(p), lambda: obtener_wikipedia(p), lambda: obtener_cotizaciones(p)):
@@ -352,7 +409,7 @@ def chat():
         for h in (d.get("history") or [])[-20:]:
             txt=str(h.get("text",""))[:2000]
             if txt: contents.append({"role":"model" if h.get("role")=="model" else "user","parts":[{"text":txt}]})
-        contents.append({"role":"user","parts":[{"text":f"{p}\n\n"+"\n".join(extras)}]})
+        contents.append({"role":"user","parts":[{"text":f"{p}\n\n[DATOS EN TIEMPO REAL, usalos para responder]\n"+"\n".join(extras)}]})
         client=get_client(); texto=None; ultimo=""
         for m in MODELOS_CHAT:
             try:
@@ -361,7 +418,6 @@ def chat():
                 texto=r.text; break
             except Exception as ex: ultimo=str(ex); print(f"Fallo {m}: {ultimo[:200]}")
         if texto is None: return jsonify({"text":f"Error modelos: {ultimo[:300]}"}),500
-        # FIX: quita ". Yamil" suelto al final si el usuario no preguntó por él
         if "yamil" not in p.lower():
             texto=re.sub(r"[\s.,;:\-—]*Yamil[\s.!]*$","",texto.strip(),flags=re.IGNORECASE)
         return jsonify({"text":texto})
