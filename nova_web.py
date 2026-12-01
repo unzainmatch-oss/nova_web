@@ -311,25 +311,33 @@ async function cargarJuego(inp){
   const core=document.getElementById('juegoCore').value;
   const ext=(f.name.split('.').pop()||'').toLowerCase();
   const info=document.getElementById('juegoInfo');
-  if(window._romUrl){ info.style.display='block'; info.innerHTML='Tocá ✖ Cerrar y volvé a abrir Juegos para cargar otro juego.'; return; }
-  if(core==='segaMD' && ext==='zip'){
-    info.style.display='block';
-    info.innerHTML='Para Sega Genesis usá una ROM descomprimida (<b>.md</b>, <b>.bin</b> o <b>.gen</b>).';
-    return;
-  }
-  if(core==='arcade' && ext!=='zip'){
-    info.style.display='block';
-    info.innerHTML='Para Arcade cargá el archivo <b>.zip</b> del juego.';
-    return;
-  }
+  const log=[]; const mostrar=()=>{ info.style.display='block'; info.style.fontSize='13px'; info.style.padding='8px'; info.style.textAlign='left'; info.innerText=log.slice(-12).join('\n'); };
+  if(window._romUrl){ log.push('Tocá Cerrar y volvé a abrir Juegos para cargar otro.'); mostrar(); return; }
+  if(core==='segaMD' && ext==='zip'){ log.push('Para Genesis usá una ROM descomprimida (.md .bin .gen).'); mostrar(); return; }
+  if(core==='arcade' && ext!=='zip'){ log.push('Para Arcade cargá el .zip del juego.'); mostrar(); return; }
   try{
-    window._romUrl=URL.createObjectURL(f);
-    const nombre=f.name.replace(/[^\w .-]/g,'')||('rom.'+ext);
-    const cont=document.getElementById('juegoCont');
-    cont.innerHTML='<div id="game" style="position:absolute;top:0;left:0;right:0;bottom:0"></div>';
-    info.style.display='block';
-    info.innerHTML='Cargando emulador... (puede tardar 10-30 s la primera vez)';
-
+    // 1) Diagnóstico de la ROM
+    const buf=await f.arrayBuffer(); const u8=new Uint8Array(buf);
+    const sega=String.fromCharCode(...u8.slice(0x100,0x104));
+    log.push('Archivo: '+f.name+' ('+Math.round(f.size/1024)+' KB)');
+    if(core==='segaMD'){
+      if(sega==='SEGA'){ log.push('ROM Genesis válida (cabecera SEGA OK).'); }
+      else if(u8.length>0x200 && String.fromCharCode(...u8.slice(0x300,0x304))==='SEGA'){ log.push('ROM con 512 bytes extra al inicio (formato .smd). Usá otra copia .md o .bin.'); }
+      else { log.push('AVISO: no tiene cabecera SEGA en 0x100. Puede ser .smd entrelazada, de otra consola o estar dañada.'); }
+    }
+    // 2) Capturar errores en pantalla
+    const oe=console.error; console.error=function(){ try{ log.push('ERR: '+Array.from(arguments).map(x=>String(x&&x.message||x)).join(' ').slice(0,150)); mostrar(); }catch(e){} oe.apply(console,arguments); };
+    window.addEventListener('error',ev=>{ log.push('ERR: '+(ev.message||'script')+' '+String(ev.filename||'').split('/').pop()); mostrar(); });
+    window.addEventListener('unhandledrejection',ev=>{ log.push('ERR: '+String(ev.reason&&ev.reason.message||ev.reason).slice(0,150)); mostrar(); });
+    // 3) Verificar que el CDN responde
+    try{ const rc=await fetch('https://cdn.emulatorjs.org/stable/data/loader.js',{method:'HEAD'}); log.push('CDN EmulatorJS: '+rc.status); }
+    catch(e){ log.push('CDN EmulatorJS: NO RESPONDE (bloqueado o sin conexión)'); mostrar(); return; }
+    mostrar();
+    // 4) Lanzar emulador con la ROM como Blob con extensión correcta
+    const nombre=(f.name.replace(/[^\w .-]/g,'')||('rom.'+ext));
+    const blob=new Blob([u8],{type:'application/octet-stream'});
+    window._romUrl=URL.createObjectURL(blob);
+    document.getElementById('juegoCont').innerHTML='<div id="game" style="position:absolute;top:0;left:0;right:0;bottom:0"></div>';
     window.EJS_player='#game';
     window.EJS_core=core;
     window.EJS_gameUrl=window._romUrl;
@@ -337,17 +345,14 @@ async function cargarJuego(inp){
     window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
     window.EJS_startOnLoaded=true;
     window.EJS_threads=false;
-    window.EJS_onGameStart=()=>{ info.style.display='none'; };
-
+    window.EJS_DEBUG_XX=true;
+    window.EJS_onGameStart=()=>{ log.push('Juego iniciado'); mostrar(); setTimeout(()=>{ info.style.display='none'; },1500); };
     const sc=document.createElement('script');
     sc.src='https://cdn.emulatorjs.org/stable/data/loader.js';
-    sc.onerror=()=>{ info.style.display='block'; info.innerHTML='No se pudo descargar EmulatorJS. Revisá la conexión.'; };
+    sc.onerror=()=>{ log.push('ERR: no se pudo cargar loader.js'); mostrar(); };
     document.body.appendChild(sc);
-    setTimeout(()=>{ if(info.style.display!=='none' && window._romUrl){ info.innerHTML='Sigue sin arrancar. Probá otra ROM .md/.bin o actualizá Chrome.'; } },45000);
-  }catch(err){
-    info.style.display='block';
-    info.innerHTML='No se pudo leer el archivo: '+(err.message||err);
-  }
+    log.push('Cargando emulador...'); mostrar();
+  }catch(err){ log.push('ERR: '+(err.message||err)); mostrar(); }
 }
 // VOZ CON FIX DE MUTE
 let estadoNova='idle', voces=[], vozOn=localStorage.getItem('novavoz')!=='0', vozElegida=localStorage.getItem('novavoz_nombre')||'', hablando=false, escuchando=false, reconocedor=null;
