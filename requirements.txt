@@ -3,3 +3,4 @@ requests
 Pillow
 gunicorn
 google-genai
+edge-tts
