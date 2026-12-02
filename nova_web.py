@@ -1,10 +1,10 @@
 import os, base64, random, re, secrets, hmac, hashlib, time, sqlite3, statistics, math, ast, operator
-import sys, struct, zlib, json, html
+import sys, struct, zlib, json
 import xml.etree.ElementTree as ET
 from functools import lru_cache
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from flask import Flask, request, jsonify, render_template_string, Response, abort
+from flask import Flask, request, jsonify, Response, abort
 import requests
 from google import genai
 from google.genai import types
@@ -86,7 +86,7 @@ def ejecutar_sandbox_seguro(p):
         expr = p.split(":")[-1] if ":" in p else re.sub(r"^\s*(calcula|resuelve|formula)\w*\s*", "", p, flags=re.IGNORECASE)
         expr = expr.strip().replace("^", "**").replace(",", ".")[:100]
         val = _eval_nodo(ast.parse(expr, mode="eval"))
-        return f"Cálculo: {html.escape(expr)} = {val}"
+        return f"Cálculo: {expr} = {val}"
     except Exception: return None
 
 def _decodificar_adjunto_data_url(data_url):
@@ -96,7 +96,7 @@ def _decodificar_adjunto_data_url(data_url):
 
 def generar_imagen_vikingo(p):
     try:
-        p = html.escape(p[:200])
+        p = str(p[:200])
         url="https://image.pollinations.ai/prompt/"+requests.utils.quote((p or "vikingo")+", viking cinematic")+f"?width=768&height=1024&seed={random.randint(1,9999999)}&model=flux&nologo=true"
         r=requests.get(url,timeout=15,headers=UA)
         if r.status_code==200 and len(r.content)>5000:
@@ -107,7 +107,8 @@ def generar_imagen_vikingo(p):
 def obtener_wikipedia(p):
     if not p.lower().startswith(("que es ","qué es ","wikipedia ")): return None
     try:
-        tema=p.split(" ",2)[-1]; r=requests.get("https://es.wikipedia.org/api/rest_v1/page/summary/"+requests.utils.quote(tema),timeout=6, headers=UA)
+        tema=re.sub(r"^(?:qu[eé] es|wikipedia)\s+","",p.strip(" ?!.¿¡"),flags=re.IGNORECASE)
+        r=requests.get("https://es.wikipedia.org/api/rest_v1/page/summary/"+requests.utils.quote(tema),timeout=6, headers=UA)
         ex=(r.json() or {}).get("extract","")[:800]
         if ex: return f"Wikipedia: {ex}"
     except Exception as ex: print("Fallo wikipedia:", ex)
@@ -162,12 +163,12 @@ def gestionar_recordatorios(p, uid):
             due=obj.timestamp(); texto=m.group(3).strip()[:200]; cuando=f"a las {hh:02d}:{mm:02d}"
     if due is None: return None
     rid=db("INSERT INTO recordatorios (usuario_id, texto, due) VALUES (?,?,?)",(uid,texto,due),"id")
-    return f"Recordatorio #{rid} programado {cuando}: '{html.escape(texto)}'. Sonará mientras Nova esté abierta."
+    return f"Recordatorio #{rid} programado {cuando}: '{texto}'. Sonará mientras Nova esté abierta."
 
 def _lista_texto(uid):
     filas=db("SELECT item,hecho FROM lista WHERE usuario_id=? ORDER BY id",(uid,),"all")
     if not filas: return "La lista está vacía."
-    return "Lista:\n"+"\n".join(f"{'[x]' if h else '[ ]'} {html.escape(i)}" for i,h in filas)
+    return "Lista:\n"+"\n".join(f"{'[x]' if h else '[ ]'} {i}" for i,h in filas)
 
 def gestionar_lista(p, uid):
     t=p.strip().rstrip(".!?"); tl=t.lower(); suf=r"(?:la|mi)\s+lista(?:\s+de\s+compras)?"
@@ -175,7 +176,7 @@ def gestionar_lista(p, uid):
     if m:
         items=[x.strip()[:80] for x in re.split(r",|\sy\s", m.group(1)) if x.strip()][:10]
         for it in items: db("INSERT INTO lista (usuario_id,item) VALUES (?,?)",(uid,it))
-        return "Agregado: "+", ".join(map(html.escape,items))+".\n"+_lista_texto(uid)
+        return "Agregado: "+", ".join(items)+".\n"+_lista_texto(uid)
     if re.match(r"^(?:borra|borrá|vacia|vaciá|elimina)\s+"+suf+"$", t, flags=re.IGNORECASE):
         db("DELETE FROM lista WHERE usuario_id=?",(uid,)); return "Lista vaciada."
     m=re.match(r"^(?:saca|sacá|quita|quitá|borra|borrá|elimina)\s+(.+?)\s+de\s+"+suf+"$", t, flags=re.IGNORECASE)
@@ -191,7 +192,7 @@ def obtener_noticias(p):
     try:
         r=requests.get("https://news.google.com/rss?hl=es-419&gl=AR&ceid=AR:es-419",timeout=8,headers=UA); r.raise_for_status()
         root=ET.fromstring(r.content); tit=[(i.findtext("title") or "").strip() for i in root.iter("item")][:6]
-        tit=[re.sub(r"\s+-\s+[^-]+$","",html.escape(x)) for x in tit if x]
+        tit=[re.sub(r"\s+-\s+[^-]+$","",str(x)) for x in tit if x]
         if tit: return "Titulares: "+" | ".join(tit)
     except Exception as ex: print("Fallo noticias:", ex)
     return "Noticias: servicio no disponible."
@@ -211,8 +212,8 @@ def obtener_clima(prompt_usuario):
         if c:
             rg=requests.get("https://geocoding-api.open-meteo.com/v1/search",params={"name":c,"count":1,"language":"es"},timeout=6,headers=UA)
             rg.raise_for_status(); res=rg.json().get("results") or []
-            if not res: return f"Clima: no encontré '{html.escape(c)}'."
-            lat,lon,nombre=res[0]["latitude"],res[0]["longitude"],html.escape(res[0]["name"])
+            if not res: return f"Clima: no encontré '{c}'."
+            lat,lon,nombre=res[0]["latitude"],res[0]["longitude"],str(res[0]["name"])
         r=requests.get("https://api.open-meteo.com/v1/forecast",params={"latitude":lat,"longitude":lon,"current":"temperature_2m,weather_code","daily":"temperature_2m_max,temperature_2m_min,precipitation_probability_max","timezone":"auto","forecast_days":2},timeout=6,headers=UA)
         r.raise_for_status(); j=r.json(); cur=j.get("current") or {}; dia=j.get("daily") or {}
         return f"Clima en {nombre}: ahora {cur['temperature_2m']}°C, {_WMO.get(cur.get('weather_code'),'')}. Hoy máx {dia['temperature_2m_max'][0]}°C, lluvia {dia['precipitation_probability_max'][0]}%."
@@ -224,7 +225,7 @@ def buscar_youtube(q):
     try:
         r=requests.get("https://www.googleapis.com/youtube/v3/search",params={"part":"snippet","q":q[:100],"type":"video","maxResults":8,"regionCode":"AR","relevanceLanguage":"es","key":YT_KEY},timeout=8)
         r.raise_for_status()
-        return [{"id":i["id"]["videoId"],"title":html.escape(i["snippet"]["title"])} for i in r.json().get("items",[]) if (i.get("id") or {}).get("videoId")]
+        return [{"id":i["id"]["videoId"],"title":str(i["snippet"]["title"])} for i in r.json().get("items",[]) if (i.get("id") or {}).get("videoId")]
     except Exception as ex: print("Fallo YT:", ex); return []
 
 def resolver_youtube_desde_prompt(prompt):
@@ -428,11 +429,14 @@ async function cargar(inp){
 </script></body></html>
 """
 
+def _html(texto):
+    return Response(texto, mimetype="text/html")
+
 @app.route("/juego")
-def juego(): return JUEGO_HTML
+def juego(): return _html(JUEGO_HTML)
 
 @app.route("/", methods=["GET"])
-def index(): return render_template_string(HTML)
+def index(): return _html(HTML)
 
 @app.route("/health")
 def health(): return "ok"
@@ -506,7 +510,7 @@ def nueva_key():
 _client=None
 def get_client():
     global _client
-    if _client is None: _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=20000))
+    if _client is None: _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=12000))
     return _client
 
 INSTRUCCION=(
@@ -589,14 +593,21 @@ def chat():
 def catch_all(path):
     if path.startswith("api/"):
         abort(404)
-    return render_template_string(HTML)
+    return _html(HTML)
 
 @app.after_request
 def sec_headers(resp):
     resp.headers["X-Content-Type-Options"]="nosniff"
     resp.headers["X-Frame-Options"]="DENY"
     resp.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
-    resp.headers["Content-Security-Policy"]="default-src 'self'; img-src 'self' data: https:; media-src 'self' blob: https:; script-src 'self' 'unsafe-inline' https://cdn.emulatorjs.org; connect-src 'self' https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; worker-src 'self' blob:"
+    resp.headers["Content-Security-Policy"]=(
+        "default-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; media-src 'self' blob: https:; "
+        "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.emulatorjs.org; "
+        "connect-src 'self' https: blob: data:; "
+        "frame-src https://www.youtube-nocookie.com https://www.youtube.com; "
+        "worker-src 'self' blob:")
     return resp
 
 if __name__=="__main__":
