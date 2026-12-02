@@ -306,7 +306,7 @@ historial=cargarHist();
 let mensajes=[]; try{ mensajes=JSON.parse(localStorage.getItem('msgs')||'[]'); }catch(e){ mensajes=[]; }
 function hora(ts){ const d=new Date(ts); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
 function guardar(){ try{ localStorage.setItem('msgs',JSON.stringify(mensajes.slice(-60))); }catch(e){ try{ mensajes=mensajes.slice(-15); localStorage.setItem('msgs',JSON.stringify(mensajes)); }catch(e2){} } }
-function limpiarTexto(t){ return String(t||'').replace(/\*\*(.+?)\*\*/g,'$1'); }
+function limpiarTexto(t){ return String(t||'').replace(/\*\*(.+?)\*\*/g,'$1').replace(/(^|\s)\*([^*\n]+)\*/g,'$1$2'); }
 function setTool(t){ modo=t; historial=cargarHist(); localStorage.setItem('novamodo',t); const m={traducir:'Modo traducir: escribí o dictá y traduzco (español a inglés, otro idioma a español).',youtube:'Modo YouTube: escribí qué buscar o pegá un link.',medicina:'Modo Medicina: preguntá o pedime que te enseñe (anatomía, fármacos, patologías). Es educativo, no reemplaza a un médico.',abogacia:'Modo Abogacía: preguntá o pedime que te enseñe derecho (foco Argentina). Es orientativo, no reemplaza a un abogado.',tarot:'Modo Tarot: hacé tu pregunta y pedí una tirada. Es para reflexionar y divertirse.',algoritmos:'Modo Algoritmos: pedime que te enseñe o resuelva algoritmos y estructuras de datos.',mecanica:'Modo Mecánica: contame qué le pasa a tu moto o auto (modelo, año, cuándo falla) y te ayudo a encontrar la causa. Podés mandar foto.',libros:'Modo Libros: escribí el título o tema y te traigo links de descarga (PDF cuando hay) de Internet Archive.'}[t]||('Modo '+t); addMsg(m,'bot',null,null,null,null,false); }
 function subirFoto(i){
   const f=i.files[0]; i.value=''; if(!f) return;
@@ -524,7 +524,7 @@ def nueva_key():
 _client=None
 def get_client():
     global _client
-    if _client is None: _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=12000))
+    if _client is None: _client=genai.Client(http_options=types.HttpOptions(api_version="v1beta", timeout=28000))
     return _client
 
 INSTRUCCION=(
@@ -534,7 +534,7 @@ INSTRUCCION=(
     "Si [DATOS EN TIEMPO REAL] trae lo que te piden (clima, dólar, noticias, hora, listas, notas), usalo tal cual y sin inventar números; si dice que un servicio no está disponible, decilo. Si la pregunta no los necesita, ignoralos. NUNCA digas que no tenés internet."
 )
 INSTR_TRADUCIR="Sos traductor. Si es español, traducí a inglés. Si es otro idioma, traducí a español rioplatense. Solo la traducción."
-_BASE_EXP=("Sos Nova en modo tutor, con tono cercano y rioplatense pero serio con el contenido. Enseñá paso a paso, con ejemplos, y al final podés proponer una pregunta corta para practicar. Respondé en menos de 250 palabras salvo que pidan más. Sin LaTeX. ")
+_BASE_EXP=("Sos Nova en modo tutor, con tono cercano y rioplatense pero serio con el contenido. Explicá EN PROFUNDIDAD y con criterio: por cada punto da definición precisa, cómo funciona (mecanismo), una analogía, un ejemplo concreto y su relevancia clínica o práctica. Si el usuario enumera varios temas o subtemas, cubrí TODOS, uno por uno y en orden, sin saltear ninguno ni resumirlos en una línea. Si no entra todo en una respuesta, hacé la Parte 1 completa y bien desarrollada, indicá Parte 1 de N y terminá diciendo qué viene y que escriba seguí. Largo: hasta unas 700 palabras por respuesta (más si pide más profundidad). Terminá con 2 preguntas de repaso. Texto plano, sin LaTeX ni asteriscos para formato: usá números y guiones. ")
 MODOS_EXP={
  "medicina":_BASE_EXP+"Tema: medicina (anatomía, fisiología, patologías, farmacología, semiología). Contenido educativo y basado en evidencia; no des diagnósticos definitivos ni indiques dosis personalizadas. Si describen síntomas propios, da información general y cuándo consultar; si hay signos de alarma (dolor de pecho, dificultad para respirar, déficit neurológico, sangrado importante, ideas suicidas) indicá ir ya a urgencias (en Argentina 107 o 911). Si no estás seguro de un dato, decilo. Si hay una imagen (estudio, lesión), describí lo que ves y aclará que no reemplaza una evaluación médica.",
  "abogacia":_BASE_EXP+"Tema: derecho, con foco en Argentina (Constitución, Código Civil y Comercial, Código Penal, derecho laboral, familia, consumidor). Explicá conceptos y procedimientos. No inventes números de artículos, leyes ni fallos: si no estás seguro, decilo. Es orientación educativa, no asesoramiento legal; para un caso concreto recomendá consultar a un abogado matriculado.",
@@ -644,7 +644,7 @@ def chat():
         partes=[types.Part(text=f"{p}\n\n[DATOS EN TIEMPO REAL]\n"+"\n".join(extras))]
         if raw: partes.append(types.Part.from_bytes(data=raw, mime_type=mime))
         contents.append(types.Content(role="user", parts=partes))
-        texto,ultimo=generar(contents, instr, 1500 if experto else 1024)
+        texto,ultimo=generar(contents, instr, 3500 if experto else 1024)
         if texto is None:
             if "SAFETY" in ultimo: return jsonify({"text":"Eso no lo pude generar. Probá de otra forma."})
             return jsonify({"text":f"Error modelos: {ultimo[:700]}"}),500
