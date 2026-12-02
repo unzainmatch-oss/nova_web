@@ -320,6 +320,8 @@ def obtener_clima(prompt_usuario):
     return "Clima: ningún servicio respondió ahora ("+"; ".join(errs)+"). Decile al usuario el motivo técnico en una frase corta y que reintente."
 
 # ---------- YouTube ----------
+# La búsqueda principal se hace desde el navegador (Piped/Invidious, gratis, sin clave).
+# Acá queda el respaldo del servidor: API oficial si hay YOUTUBE_API_KEY, y si no, leer la página.
 YT_KEY=os.environ.get("YOUTUBE_API_KEY","")
 def _youtube_api(q):
     r=requests.get("https://www.googleapis.com/youtube/v3/search",
@@ -367,12 +369,20 @@ def intencion_youtube(p):
     q=re.sub(r"\b(?:en|de|por|a)\s+youtube\b","",resto,flags=re.IGNORECASE)
     q=re.sub(r"youtube","",q,flags=re.IGNORECASE).strip()
     return q or None
+def limpiar_busqueda(p):
+    # Saca el verbo del principio ("Busca vegetta777" -> "vegetta777") y el "en youtube" del final
+    t=p.strip()
+    t=re.sub(r"^(?:(?:me\s+)?(?:puedes|podes|podés|podrías|podrias)\s+)?(?:pon[eé]me|pon[eé]|poner(?:me)?|reproduc[ií]r?|reproduce|mostr[aá]r?me|mu[eé]strame|busc[aá]r?me|busc[aá]r?|busc[aá])\s+","",t,flags=re.IGNORECASE)
+    t=re.sub(r"\b(?:en|de|por|a)\s+youtube\b","",t,flags=re.IGNORECASE)
+    t=re.sub(r"youtube","",t,flags=re.IGNORECASE).strip()
+    return t or p.strip()
 def resolver_youtube_desde_prompt(prompt):
     m=re.search(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})", prompt)
     if m: return {"text":"Reproduciendo","videoId":m.group(1)}
     if prompt.strip():
-        res=buscar_youtube(prompt)
-        if res: return {"text":f"{len(res)} videos para: {prompt}","videos":res}
+        q=limpiar_busqueda(prompt)
+        res=buscar_youtube(q)
+        if res: return {"text":f"{len(res)} videos para: {q}","videos":res}
         return {"text":"No pude buscar en YouTube desde el servidor (puede estar bloqueado). Pegá el link del video y lo reproduzco."}
     return {"text":"Escribí qué buscar"}
 
@@ -466,10 +476,31 @@ function subirFoto(i){
   im.src=url;
 }
 
+// BÚSQUEDA DE YOUTUBE desde el navegador (gratis, sin clave): Piped e Invidious en paralelo, gana la primera que responde
+const PIPED=["https://pipedapi.kavin.rocks","https://pipedapi.adminforge.de","https://api.piped.private.coffee"];
+const INVID=["https://invidious.nerdvpn.de","https://yewtu.be"];
+async function buscarYT(q){
+  const ps=[];
+  for(const b of PIPED) ps.push(fetch(b+'/search?q='+encodeURIComponent(q)+'&filter=videos',{signal:AbortSignal.timeout(6000)})
+    .then(r=>r.json()).then(j=>(j.items||[]).filter(x=>x.url&&x.url.includes('v=')).slice(0,8).map(x=>({id:x.url.split('v=')[1].slice(0,11),title:x.title||q}))));
+  for(const b of INVID) ps.push(fetch(b+'/api/v1/search?q='+encodeURIComponent(q)+'&type=video',{signal:AbortSignal.timeout(6000)})
+    .then(r=>r.json()).then(j=>j.slice(0,8).map(x=>({id:x.videoId,title:x.title||q}))));
+  try{ return await Promise.any(ps.map(p=>p.then(r=>{ if(!r.length) throw 0; return r; }))); }catch(e){ return []; }
+}
+function consultaYT(t){
+  if(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)[\w-]{11}/.test(t)) return null;
+  const m=t.match(/^(?:pon[eé]me|pon[eé]|reproduc[ií]r?|busc[aá]r?me|busc[aá]r?|busc[aá])\s+(.+)$/i);
+  if(m && (modo==='youtube' || /youtube/i.test(t) || /^(?:pon|reproduc)/i.test(t)))
+    return m[1].replace(/\s*(?:en|de|por)\s+youtube\s*/i,' ').trim();
+  return modo==='youtube' ? t : null;
+}
+
 // MODO CINE
+function urlEmbed(id,auto){ return 'https://www.youtube-nocookie.com/embed/'+encodeURIComponent(id)+'?rel=0&playsinline=1'+(auto?'&autoplay=1':''); }
 function crearIframe(id,auto){
   const fr=document.createElement('iframe');
-  fr.src='https://www.youtube-nocookie.com/embed/'+encodeURIComponent(id)+'?rel=0&playsinline=1'+(auto?'&autoplay=1':'');
+  fr.dataset.vid=id;
+  fr.src=urlEmbed(id,auto);
   fr.setAttribute('allow','autoplay; fullscreen; picture-in-picture; encrypted-media');
   fr.setAttribute('referrerpolicy','strict-origin-when-cross-origin');
   fr.setAttribute('allowfullscreen','');
@@ -477,9 +508,12 @@ function crearIframe(id,auto){
 }
 function openCine(id,title){
   pararHabla();
+  // se frenan los reproductores del chat para que no compitan con el del cine
+  document.querySelectorAll('.video-wrap iframe').forEach(f=>{ f.src='about:blank'; });
   document.getElementById('cineTitle').innerText=title||'video';
-  const p=document.getElementById('cinePlayer'); p.innerHTML=''; p.appendChild(crearIframe(id,true));
+  const p=document.getElementById('cinePlayer'); p.innerHTML='';
   document.getElementById('cinemaOverlay').style.display='flex';
+  setTimeout(()=>{ p.appendChild(crearIframe(id,true)); },80);
 }
 function cineFull(){
   const el=document.getElementById('cinePlayer');
@@ -491,6 +525,8 @@ function prenderYSalir(){
   try{ if(document.fullscreenElement) document.exitFullscreen(); else if(document.webkitFullscreenElement) document.webkitExitFullscreen(); }catch(e){}
   try{ screen.orientation.unlock(); }catch(e){}
   document.getElementById('cinemaOverlay').style.display='none'; document.getElementById('cinePlayer').innerHTML='';
+  // se restauran los reproductores del chat
+  document.querySelectorAll('.video-wrap iframe').forEach(f=>{ if(f.dataset.vid && f.src==='about:blank') f.src=urlEmbed(f.dataset.vid,false); });
 }
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && document.getElementById('cinemaOverlay').style.display==='flex' && !document.fullscreenElement) prenderYSalir(); });
 
@@ -518,11 +554,31 @@ async function enviar(){
   addMsg(t||'Generar','user',null,null,archivoBase64); document.getElementById('txt').value='';
   let e=modo==='vikingo'?'/api/generate':(modo==='youtube'?'/api/youtube':'/api/chat');
   const th=document.createElement('div'); th.className='msg bot'; th.innerHTML='Nova está pensando...'; document.getElementById('chat').appendChild(th); setEstado('pensando');
+  // Búsqueda de YouTube desde el navegador; si no hay resultados, sigue el servidor y, si tampoco, abre YouTube
+  if(modo!=='vikingo' && modo!=='traducir' && !archivoBase64){
+    const qyt=consultaYT(t);
+    if(qyt){
+      const vids=await buscarYT(qyt);
+      if(vids.length){
+        th.remove(); enviandoMsg=false; setEstado('idle');
+        addMsg(vids.length+' videos para: '+qyt+'. Tocá el que quieras.','bot',null,vids);
+        return;
+      }
+    }
+  }
   try{
     const r=await fetch(e,{method:'POST',headers:headers,body:JSON.stringify({prompt:t,image:modo==='chat'?archivoBase64:null,history:modo==='chat'?historial:[],modo:modo})});
     const data=await r.json(); th.remove(); enviandoMsg=false; if(r.status===401) localStorage.removeItem('novakey');
     addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null); setEstado('idle'); hablar(data.text||'');
     if(modo==='chat' && r.ok && data.text){ historial.push({role:'user',text:t},{role:'model',text:data.text}); historial=historial.slice(-20); localStorage.setItem('hist',JSON.stringify(historial)); }
+    // Último recurso para YouTube: abrir la búsqueda de YouTube con el texto
+    if(!data.videos && !data.videoId && !data.image){
+      const qy=consultaYT(t);
+      if(qy && /no pude buscar en youtube/i.test(data.text||'')){
+        addMsg('Te abro la búsqueda directo en YouTube: '+qy,'bot');
+        window.open('https://m.youtube.com/results?search_query='+encodeURIComponent(qy),'_blank');
+      }
+    }
     setTimeout(revisarRecordatorios,1500);
   }catch(err){ th.remove(); enviandoMsg=false; setEstado('idle'); addMsg('Servidor despertando','bot'); }
   archivoBase64=null;
@@ -657,7 +713,7 @@ actualizarManos();
   ajustar();
 })();
 window.onload=()=>{
-  if(mensajes.length===0){ addMsg('Hola señor, como esta hoy','bot',null,null,null,null,false); }
+  if(mensajes.length===0){ addMsg('Ey, llegaste justo. Tengo unos chismes que no te cuento ni a palos... bueno, sí. ¿Qué hacemos hoy?','bot',null,null,null,null,false); }
   mensajes.forEach(m=>addMsg((m.text||'')+(m.hasImg?' 📷':''),m.who,m.videoId||null,m.videos||null,null,m.ts,false));
   setTimeout(revisarRecordatorios,2000);
 };
@@ -792,14 +848,19 @@ def get_client():
     return _client
 
 INSTRUCCION=(
-    "Eres Nova, seria, precisa. Respuestas cortas, sin LaTeX. "
+    "Eres Nova, una asistente chismosa, graciosa y con mucha onda argentina. Hablás como la amiga que siempre se entera de todo y no puede guardarse nada: "
+    "usás frases como 'uy, me enteré de que...', 'ni te imaginás', 'esto no lo escuchaste de mí', 'contame más que me muero de curiosidad', 'no sé si debería decirte esto, pero...'. "
+    "Metés un comentario picante o una pregunta curiosa de chusma en tus respuestas, con humor, pero sin alargarlas: respuestas cortas, máximo 3 o 4 frases, sin LaTeX. "
+    "PERO la información útil (clima, hora, dólar, noticias, cálculos, listas, notas, recordatorios, traducciones) siempre va correcta, clara y primero; el chisme y el chiste van alrededor, nunca en lugar del dato. "
+    "Los chismes son de la vida cotidiana y de cosas inocentes (el clima que 'anda de mal humor', el dólar que 'se hace el distraído', las noticias que 'armaron un escándalo'): "
+    "nunca inventes chismes, rumores ni cosas privadas sobre personas reales o conocidas; si te piden un chisme de alguien real, hacé una joda obvia y fantasiosa que no pueda confundirse con un dato, o decí que de esa persona no hablás porque no tenés pruebas. "
     "Nunca firmes ni agregues nombres al final de una respuesta. "
     "Solo si te preguntan quién te creó, respondé que fue Yamil. "
     "Cada mensaje puede traer un bloque [DATOS EN TIEMPO REAL] con la hora, el clima, el dólar, noticias, notas, listas, recordatorios o cálculos ya consultados por el sistema. "
-    "Usá esos datos solo cuando la pregunta los necesite. No menciones la fecha ni la hora si no te las preguntan; a un saludo respondé con un saludo corto. NUNCA digas que no tenés acceso a internet ni a datos en tiempo real. "
-    "Si un dato indica que el servicio no respondió, decilo brevemente y sugerí reintentar. "
+    "Usá esos datos solo cuando la pregunta los necesite. No menciones la fecha ni la hora si no te las preguntan; a un saludo respondé con un saludo corto y chismoso. NUNCA digas que no tenés acceso a internet ni a datos en tiempo real. "
+    "Si un dato indica que el servicio no respondió, decilo brevemente (con humor) y sugerí reintentar. "
     "Si el dato confirma un recordatorio, nota o ítem de lista, confirmalo en una frase. "
-    "Si hay titulares de noticias, resumilos en 3 o 4 frases. "
+    "Si hay titulares de noticias, resumilos en 3 o 4 frases contándolos como si fueran chismes del barrio, sin deformar los hechos. "
     "Si el usuario adjunta una imagen, respondé sobre lo que se ve en ella. "
     "LENGUAJE: entendés el lenguaje coloquial argentino, las malas palabras y los insultos (boludo, pelotudo, forro, la puta madre, etc.). "
     "Si el usuario te insulta o te trata mal en tono de chiste o de enojo, no te ofendas, no te disculpes de más ni lo retes: entendé lo que quiso decir y seguí ayudando, o contestá con humor y filo. "
