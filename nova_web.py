@@ -409,7 +409,7 @@ window.onload=()=>{ if(mensajes.length===0){ addMsg('Ey, llegaste justo. Versió
 """
 
 JUEGO_HTML = r"""
-<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova Juegos</title>
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova Juegos</title>
 <style>
 body{background:#000;color:#e2e8f0;font-family:sans-serif;margin:0}
 .top{position:fixed;top:0;left:0;right:0;height:56px;display:flex;gap:8px;padding:8px;box-sizing:border-box;background:#181b22;border-bottom:1px solid #2a3441;align-items:center;z-index:5}
@@ -417,11 +417,13 @@ body{background:#000;color:#e2e8f0;font-family:sans-serif;margin:0}
 #info{position:fixed;top:56px;left:0;right:0;z-index:4;background:rgba(15,17,21,.92);font-size:13px;padding:8px;white-space:pre-wrap;display:block}
 #cont{position:fixed;top:56px;left:0;right:0;bottom:0;background:#000}
 </style></head><body>
-<div class="top"><a href="/">◀ Nova</a><select id="core"><option value="segaMD">Sega Genesis</option><option value="arcade">Arcade</option></select><input type="file" id="f" style="display:none" onchange="cargar(this)"><button onclick="document.getElementById('f').click()">📁 Elegir juego</button></div>
-<div id="info">Elegí la consola y cargá tu juego. Genesis: .md .bin .gen</div>
+<div class="top"><a href="/">◀ Nova</a><select id="core"><option value="segaMD">Sega Genesis</option><option value="snes">SNES</option><option value="nes">NES</option><option value="gba">Game Boy Advance</option><option value="gb">Game Boy / Color</option><option value="psx">PlayStation 1</option><option value="n64">Nintendo 64</option><option value="nds">Nintendo DS</option><option value="arcade">Arcade (zip)</option></select><input type="file" id="f" style="display:none" onchange="cargar(this)"><button onclick="document.getElementById('f').click()">📁 Elegir juego</button></div>
+<div id="info">Elegí la consola y cargá tu juego (ROM que tengas vos). Genesis: .md .bin .gen. Si falla, el error aparece acá.</div>
 <div id="cont"></div>
 <script>
 const info=document.getElementById('info'); const log=[];
+window.addEventListener('error',ev=>{ log.push('Error: '+(ev.message||ev.type)); mostrar(); });
+window.addEventListener('unhandledrejection',ev=>{ log.push('Error: '+((ev.reason&&ev.reason.message)||ev.reason)); mostrar(); });
 function mostrar(){ info.style.display='block'; info.innerText=log.slice(-10).join('\n'); }
 let cargado=false;
 async function cargar(inp){
@@ -435,7 +437,7 @@ async function cargar(inp){
   window.EJS_player='#game'; window.EJS_core=core; window.EJS_gameUrl=url; window.EJS_gameName=nombre;
   window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/'; window.EJS_startOnLoaded=true; window.EJS_threads=false;
   window.EJS_onGameStart=()=>{ info.style.display='none'; };
-  const sc=document.createElement('script'); sc.src='https://cdn.emulatorjs.org/stable/data/loader.js'; document.body.appendChild(sc);
+  log.push('Cargando emulador... la primera vez tarda unos segundos.'); mostrar(); const sc=document.createElement('script'); sc.src='https://cdn.emulatorjs.org/stable/data/loader.js'; sc.onerror=()=>{ log.push('No se pudo cargar el emulador desde cdn.emulatorjs.org (revisá tu conexión).'); mostrar(); }; document.body.appendChild(sc); setTimeout(()=>{ if(info.style.display!=='none'){ log.push('Si ves el botón de play en la pantalla, tocalo.'); mostrar(); } },12000);
   cargado=true;
 }
 </script></body></html>
@@ -663,6 +665,16 @@ def sec_headers(resp):
     resp.headers["X-Content-Type-Options"]="nosniff"
     resp.headers["X-Frame-Options"]="DENY"
     resp.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
+    if request.path=="/juego":
+        resp.headers["Content-Security-Policy"]=(
+            "default-src 'self' https: blob: data:; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://cdn.emulatorjs.org; "
+            "style-src 'self' 'unsafe-inline' https://cdn.emulatorjs.org; "
+            "font-src 'self' data: https://cdn.emulatorjs.org; "
+            "img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; "
+            "connect-src 'self' https: blob: data:; "
+            "worker-src 'self' blob: https://cdn.emulatorjs.org")
+        return resp
     resp.headers["Content-Security-Policy"]=(
         "default-src 'self'; "
         "style-src 'self' 'unsafe-inline'; "
