@@ -197,12 +197,20 @@ def obtener_noticias(p):
     except Exception as ex: print("Fallo noticias:", ex)
     return "Noticias: servicio no disponible."
 
-_WMO={0:"despejado",1:"mayormente despejado",2:"parcialmente nublado",3:"nublado",45:"niebla",61:"lluvia débil",63:"lluvia",65:"lluvia fuerte",80:"chubascos",95:"tormenta",96:"tormenta con granizo"}
+_WMO={0:"despejado",1:"mayormente despejado",2:"parcialmente nublado",3:"nublado",45:"niebla",61:"lluvia débil",63:"lluvia",65:"lluvia fuerte",80:"chubascos",95:"tormenta",96:"tormenta con granizo",48:"niebla con escarcha",51:"llovizna débil",53:"llovizna",55:"llovizna fuerte",66:"lluvia helada",67:"lluvia helada fuerte",71:"nevada débil",73:"nevada",75:"nevada fuerte",81:"chubascos fuertes",82:"chubascos violentos",99:"tormenta con granizo fuerte"}
 def _ciudad_del_prompt(p):
     m=re.search(r"\b(?:en|de|para)\s+([a-záéíóúñü][a-záéíóúñü ]{2,40})$", p.lower().strip(" ?!.¿¡"))
     if not m: return None
     c=re.sub(r"\s+(?:hoy|mañana|ahora)$","",m.group(1)).strip()
     return None if c.startswith(("hoy","mañana","ahora")) else c
+
+def _get_retry(url, **kw):
+    for i in range(2):
+        try:
+            r=requests.get(url, **kw); r.raise_for_status(); return r
+        except Exception:
+            if i==1: raise
+            time.sleep(0.6)
 
 def obtener_clima(prompt_usuario):
     if not any(k in prompt_usuario.lower() for k in ("clima","temperatura","lluvia","pronóstico","pronostico","llover")): return None
@@ -210,11 +218,11 @@ def obtener_clima(prompt_usuario):
     try:
         lat,lon,nombre=-26.18,-58.17,"Formosa"
         if c:
-            rg=requests.get("https://geocoding-api.open-meteo.com/v1/search",params={"name":c,"count":1,"language":"es"},timeout=6,headers=UA)
+            rg=_get_retry("https://geocoding-api.open-meteo.com/v1/search",params={"name":c,"count":1,"language":"es"},timeout=6,headers=UA)
             rg.raise_for_status(); res=rg.json().get("results") or []
             if not res: return f"Clima: no encontré '{c}'."
             lat,lon,nombre=res[0]["latitude"],res[0]["longitude"],str(res[0]["name"])
-        r=requests.get("https://api.open-meteo.com/v1/forecast",params={"latitude":lat,"longitude":lon,"current":"temperature_2m,weather_code","daily":"temperature_2m_max,temperature_2m_min,precipitation_probability_max","timezone":"auto","forecast_days":2},timeout=6,headers=UA)
+        r=_get_retry("https://api.open-meteo.com/v1/forecast",params={"latitude":lat,"longitude":lon,"current":"temperature_2m,weather_code","daily":"temperature_2m_max,temperature_2m_min,precipitation_probability_max","timezone":"auto","forecast_days":2},timeout=6,headers=UA)
         r.raise_for_status(); j=r.json(); cur=j.get("current") or {}; dia=j.get("daily") or {}
         return f"Clima en {nombre}: ahora {cur['temperature_2m']}°C, {_WMO.get(cur.get('weather_code'),'')}. Hoy máx {dia['temperature_2m_max'][0]}°C, lluvia {dia['precipitation_probability_max'][0]}%."
     except Exception as ex:
@@ -285,32 +293,34 @@ input[type=text]{flex:1;min-width:0;background:#1a212b;border:1px solid #2a3441;
 .cine-video-wrap iframe{width:100%;height:100%;border:none}
 </style></head><body>
 <div class="header"><b>NOVA V32 - FIX</b><div><button id="instBtn" style="display:none;background:#16a34a;border:none;padding:8px 14px;border-radius:12px;color:#e2e8f0;margin-right:6px" onclick="instalarApp()">📲 Instalar</button><button style="background:#3b82f6;border:none;padding:8px 14px;border-radius:12px;color:#e2e8f0" onclick="var k=localStorage.getItem('novakey');localStorage.clear();if(k)localStorage.setItem('novakey',k);localStorage.setItem('novamodo','chat');location.reload()">Borrar</button></div></div>
-<div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button><button class="tool-btn" onclick="setTool('traducir')">Traducir</button><button class="tool-btn" onclick="location.href='/juego'">Juegos</button><button class="tool-btn" id="manosBtn" onclick="toggleManos()" title="Manos libres">🎧</button><select id="vozSelect" style="background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:6px;max-width:150px"></select></div>
+<div class="tools"><button class="tool-btn" onclick="setTool('youtube')">YouTube</button><button class="tool-btn" onclick="setTool('vikingo')">Vikingo</button><button class="tool-btn" onclick="setTool('chat')">Chat</button><button class="tool-btn" onclick="setTool('traducir')">Traducir</button><button class="tool-btn" onclick="setTool('medicina')">Medicina</button><button class="tool-btn" onclick="setTool('abogacia')">Abogacía</button><button class="tool-btn" onclick="setTool('tarot')">Tarot</button><button class="tool-btn" onclick="setTool('algoritmos')">Algoritmos</button><button class="tool-btn" onclick="setTool('mecanica')">Mecánica</button><button class="tool-btn" onclick="setTool('libros')">Libros</button><button class="tool-btn" onclick="location.href='/juego'">Juegos</button><button class="tool-btn" id="manosBtn" onclick="toggleManos()" title="Manos libres">🎧</button><select id="vozSelect" style="background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:6px;max-width:150px"></select></div>
 <div id="reactorWrap"><canvas id="reactor" width="240" height="240"></canvas></div>
 <div id="chat" class="chat"></div>
 <div id="cinemaOverlay" onclick="if(event.target===this)prenderYSalir()"><div class="cine-box"><div class="cine-top"><div class="cine-title" id="cineTitle">video</div><a id="cineLink" class="tool-btn" target="_blank" rel="noopener" style="text-decoration:none" title="Abrir en YouTube">▶ YT</a><button class="tool-btn" onclick="cineFull()" title="Pantalla completa">⛶ Completa</button><div class="bulb-btn" onclick="prenderYSalir()" title="Encender la luz y salir">💡</div></div><div class="cine-video-wrap" id="cinePlayer"></div></div></div>
 <div class="bar"><input type="file" id="file" accept="image/*" style="display:none" onchange="subirFoto(this)"><button onclick="document.getElementById('file').click()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:none">📷</button><button id="micBtn" onclick="toggleEscucha()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:none">🎤</button><button id="vozBtn" onclick="toggleVoz()" style="background:#1a212b;color:#e2e8f0;border-radius:12px;padding:10px 12px;border:1px solid #2a3441">🔊</button><input id="txt" type="text" placeholder="Escribir..." onkeydown="if(event.key==='Enter')enviar()"><button onclick="enviar()" style="background:#3b82f6;color:#e2e8f0;border-radius:12px;padding:10px 16px;border:none">></button></div>
 <script>
 let archivoBase64=null, modo=localStorage.getItem('novamodo')||'chat', historial=[];
-try{ historial=JSON.parse(localStorage.getItem('hist')||'[]'); }catch(e){ historial=[]; }
+const CHAT_MODOS=['chat','medicina','abogacia','tarot','algoritmos','mecanica'], IMG_MODOS=['chat','medicina','algoritmos','mecanica'];
+function cargarHist(){ try{ return JSON.parse(localStorage.getItem('hist_'+modo)||'[]'); }catch(e){ return []; } }
+historial=cargarHist();
 let mensajes=[]; try{ mensajes=JSON.parse(localStorage.getItem('msgs')||'[]'); }catch(e){ mensajes=[]; }
 function hora(ts){ const d=new Date(ts); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
 function guardar(){ try{ localStorage.setItem('msgs',JSON.stringify(mensajes.slice(-60))); }catch(e){ try{ mensajes=mensajes.slice(-15); localStorage.setItem('msgs',JSON.stringify(mensajes)); }catch(e2){} } }
 function limpiarTexto(t){ return String(t||'').replace(/\*\*(.+?)\*\*/g,'$1'); }
-function setTool(t){ modo=t; localStorage.setItem('novamodo',t); const m={traducir:'Modo traducir: escribí o dictá y traduzco (español a inglés, otro idioma a español).',youtube:'Modo YouTube: escribí qué buscar o pegá un link.'}[t]||('Modo '+t); addMsg(m,'bot',null,null,null,null,false); }
+function setTool(t){ modo=t; historial=cargarHist(); localStorage.setItem('novamodo',t); const m={traducir:'Modo traducir: escribí o dictá y traduzco (español a inglés, otro idioma a español).',youtube:'Modo YouTube: escribí qué buscar o pegá un link.',medicina:'Modo Medicina: preguntá o pedime que te enseñe (anatomía, fármacos, patologías). Es educativo, no reemplaza a un médico.',abogacia:'Modo Abogacía: preguntá o pedime que te enseñe derecho (foco Argentina). Es orientativo, no reemplaza a un abogado.',tarot:'Modo Tarot: hacé tu pregunta y pedí una tirada. Es para reflexionar y divertirse.',algoritmos:'Modo Algoritmos: pedime que te enseñe o resuelva algoritmos y estructuras de datos.',mecanica:'Modo Mecánica: contame qué le pasa a tu moto o auto (modelo, año, cuándo falla) y te ayudo a encontrar la causa. Podés mandar foto.',libros:'Modo Libros: escribí el título o tema y te traigo links de descarga (PDF cuando hay) de Internet Archive.'}[t]||('Modo '+t); addMsg(m,'bot',null,null,null,null,false); }
 function subirFoto(i){
   const f=i.files[0]; i.value=''; if(!f) return;
   if(!f.type.startsWith('image/')){ addMsg('Solo se pueden adjuntar imágenes.','bot',null,null,null,null,false); return; }
   if(f.size>4_000_000){ addMsg('Imagen muy pesada, máx 4MB','bot',null,null,null,null,false); return; }
-  const url=URL.createObjectURL(f), im=new Image();
+  const im=new Image(), rd=new FileReader();
   im.onload=()=>{
     const M=1024; const s=Math.min(1,M/Math.max(im.width,im.height)); const w=Math.round(im.width*s), h=Math.round(im.height*s);
     const c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(im,0,0,w,h);
-    archivoBase64=c.toDataURL('image/jpeg',0.8); URL.revokeObjectURL(url);
+    archivoBase64=c.toDataURL('image/jpeg',0.8);
     addMsg('Imagen lista. Escribí tu pregunta y enviá.','bot',null,null,archivoBase64,null,false);
   };
-  im.onerror=()=>{ URL.revokeObjectURL(url); addMsg('No pude leer la imagen.','bot',null,null,null,null,false); };
-  im.src=url;
+  im.onerror=()=>{ addMsg('No pude leer la imagen.','bot',null,null,null,null,false); };
+  rd.onload=()=>{ im.src=rd.result; }; rd.onerror=im.onerror; rd.readAsDataURL(f);
 }
 const PIPED=["https://pipedapi.kavin.rocks","https://pipedapi.adminforge.de"];
 const INVID=["https://invidious.nerdvpn.de","https://yewtu.be"];
@@ -321,6 +331,7 @@ async function buscarYT(q){
   try{ return await Promise.any(ps.map(p=>p.then(r=>{ if(!r.length) throw 0; return r; }))); }catch(e){ return []; }
 }
 function consultaYT(t){
+  if(modo!=='chat' && modo!=='youtube') return null;
   if(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)[\w-]{11}/.test(t)) return null;
   const m=t.match(/^(?:pon[eé]me|pon[eé]|reproduc[ií]r?|busc[aá]r?me|busc[aá]r?|busc[aá])\s+(.+)$/i);
   if(m && (modo==='youtube' || /youtube/i.test(t) || /^(?:pon|reproduc)/i.test(t))) return m[1].replace(/\s*(?:en|de|por)\s+youtube\s*/i,' ').trim();
@@ -332,20 +343,21 @@ function openCine(id,title){ pararHabla(); document.querySelectorAll('.video-wra
 function cineFull(){ const el=document.getElementById('cinePlayer'); const fn=el.requestFullscreen||el.webkitRequestFullscreen||el.msRequestFullscreen; if(!fn){ addMsg('Usá el botón de pantalla completa del reproductor.','bot',null,null,null,null,false); return; } try{ const r=fn.call(el); if(r&&r.then) r.then(()=>{ try{ screen.orientation.lock('landscape').catch(()=>{}); }catch(e){} }).catch(()=>{}); }catch(e){} }
 function prenderYSalir(){ try{ if(document.fullscreenElement) document.exitFullscreen(); else if(document.webkitFullscreenElement) document.webkitExitFullscreen(); }catch(e){} try{ screen.orientation.unlock(); }catch(e){} document.getElementById('cinemaOverlay').style.display='none'; document.getElementById('cinePlayer').innerHTML=''; document.querySelectorAll('.video-wrap iframe').forEach(f=>{ if(f.dataset.vid && f.src==='about:blank') f.src=urlEmbed(f.dataset.vid,false); }); }
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && document.getElementById('cinemaOverlay').style.display==='flex' && !document.fullscreenElement) prenderYSalir(); });
-function addMsg(text,who,videoId=null,videos=null,img=null,ts=null,persistir=true){
+function addMsg(text,who,videoId=null,videos=null,img=null,ts=null,persistir=true,links=null){
   ts=ts||Date.now(); const t=limpiarTexto(text);
   const d=document.createElement('div'); d.className='msg '+who; const p=document.createElement('div'); p.innerText=t; d.appendChild(p);
   if(videoId){ const w=document.createElement('div'); w.className='video-wrap'; w.appendChild(crearIframe(videoId,false)); d.appendChild(w); const b=document.createElement('button'); b.className='tool-btn'; b.style.marginTop='8px'; b.innerText='🎬 CINE'; b.onclick=()=>openCine(videoId,t); d.appendChild(b); }
   if(videos){ videos.forEach(v=>{ const c=document.createElement('div'); c.className='netflix-card'; const im=document.createElement('img'); im.loading='lazy'; im.src='https://img.youtube.com/vi/'+encodeURIComponent(v.id)+'/hqdefault.jpg'; c.appendChild(im); const pl=document.createElement('div'); pl.className='np'; pl.innerText='▶'; c.appendChild(pl); const nt=document.createElement('div'); nt.className='nt'; nt.innerText=v.title||''; c.appendChild(nt); c.onclick=()=>openCine(v.id,v.title); d.appendChild(c); }); }
   if(img){ const im=document.createElement('img'); im.src=img; im.style.width='100%'; im.style.maxWidth='420px'; im.style.borderRadius='12px'; d.appendChild(im); }
+  if(links){ links.forEach(l=>{ if(!String(l.url).startsWith('https://')) return; const a=document.createElement('a'); a.className='tool-btn'; a.href=l.url; a.target='_blank'; a.rel='noopener'; a.style.cssText='display:block;margin:8px 0;text-decoration:none'; a.innerText='📄 '+(l.title||'Abrir'); d.appendChild(a); }); }
   const hh=document.createElement('div'); hh.className='time'; hh.innerText=hora(ts); d.appendChild(hh);
   document.getElementById('chat').appendChild(d); window.scrollTo(0,document.body.scrollHeight);
-  if(persistir){ mensajes.push({text:t,who:who,videoId:videoId,videos:videos,hasImg:!!img,ts:ts}); guardar(); }
+  if(persistir){ mensajes.push({text:t,who:who,videoId:videoId,videos:videos,hasImg:!!img,links:links,ts:ts}); guardar(); }
 }
 let enviandoMsg=false;
 async function enviar(){
   let t=document.getElementById('txt').value.trim(); if(!t && !archivoBase64) return;
-  if(!t && archivoBase64 && modo==='chat') t='Describí esta imagen.';
+  if(!t && archivoBase64 && IMG_MODOS.includes(modo)) t='Describí esta imagen.';
   let headers={'Content-Type':'application/json'}; let k=(localStorage.getItem('novakey')||'').trim();
   if(!k){ k=(window.prompt('Pega tu clave Nova (empieza con nova-)')||'').trim(); if(!k){ addMsg('Necesitas clave Nova','bot'); return; } localStorage.setItem('novakey',k); }
   headers['x-api-key']=k; enviandoMsg=true; pararHabla();
@@ -357,10 +369,10 @@ async function enviar(){
     if(qyt){ const vids=await buscarYT(qyt); if(vids.length){ th.remove(); enviandoMsg=false; setEstado('idle'); addMsg(vids.length+' videos para: '+qyt+'. Tocá el que quieras.','bot',null,vids); return; } }
   }
   try{
-    const r=await fetch(e,{method:'POST',headers:headers,body:JSON.stringify({prompt:t,image:modo==='chat'?archivoBase64:null,history:modo==='chat'?historial:[],modo:modo})});
+    const r=await fetch(e,{method:'POST',headers:headers,body:JSON.stringify({prompt:t,image:IMG_MODOS.includes(modo)?archivoBase64:null,history:CHAT_MODOS.includes(modo)?historial:[],modo:modo})});
     const data=await r.json(); th.remove(); enviandoMsg=false; if(r.status===401) localStorage.removeItem('novakey');
-    addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null); setEstado('idle'); hablar(data.text||'');
-    if(modo==='chat' && r.ok && data.text){ historial.push({role:'user',text:t},{role:'model',text:data.text}); historial=historial.slice(-20); localStorage.setItem('hist',JSON.stringify(historial)); }
+    addMsg(data.text,'bot',data.videoId||null,data.videos||null,data.image||null,null,true,data.links||null); setEstado('idle'); hablar(data.text||'');
+    if(CHAT_MODOS.includes(modo) && r.ok && data.text){ historial.push({role:'user',text:t},{role:'model',text:data.text}); historial=historial.slice(-20); localStorage.setItem('hist_'+modo,JSON.stringify(historial)); }
     if(!data.videos && !data.videoId && !data.image){ const qy=consultaYT(t); if(qy && /no pude buscar en youtube/i.test(data.text||'')){ addMsg('Te abro la búsqueda directo en YouTube: '+qy,'bot'); window.open('https://m.youtube.com/results?search_query='+encodeURIComponent(qy),'_blank'); } }
     setTimeout(revisarRecordatorios,1500);
   }catch(err){ th.remove(); enviandoMsg=false; setEstado('idle'); addMsg('Servidor despertando','bot'); }
@@ -392,29 +404,26 @@ function iniciarEscucha(){ if(!SR){ addMsg('Este navegador no tiene reconocimien
 function toggleEscucha(){ if(escuchando && reconocedor){ reconocedor.stop(); return; } iniciarEscucha(); }
 document.getElementById('vozBtn').innerText=vozOn?'🔊':'🔇'; actualizarManos();
 (function(){ const vv=window.visualViewport, bar=document.querySelector('.bar'), txt=document.getElementById('txt'); if(!vv||!bar) return; function ajustar(){ bar.style.bottom='auto'; bar.style.top=(vv.offsetTop+vv.height-bar.offsetHeight)+'px'; } vv.addEventListener('resize',()=>{ ajustar(); window.scrollTo(0,document.body.scrollHeight); }); vv.addEventListener('scroll',ajustar); window.addEventListener('scroll',ajustar); window.addEventListener('resize',ajustar); if(txt){ txt.addEventListener('focus',()=>{ [100,300,700].forEach(ms=>setTimeout(()=>{ ajustar(); window.scrollTo(0,document.body.scrollHeight); },ms)); }); txt.addEventListener('blur',()=>setTimeout(ajustar,250)); } ajustar(); })();
-window.onload=()=>{ if(mensajes.length===0){ addMsg('Ey, llegaste justo. Versión FIX segura activa. ¿Qué hacemos hoy?','bot',null,null,null,null,false); } mensajes.forEach(m=>addMsg((m.text||'')+(m.hasImg?' 📷':''),m.who,m.videoId||null,m.videos||null,null,m.ts,false)); setTimeout(revisarRecordatorios,2000); };
+window.onload=()=>{ if(mensajes.length===0){ addMsg('Ey, llegaste justo. Versión FIX segura activa. ¿Qué hacemos hoy?','bot',null,null,null,null,false); } mensajes.forEach(m=>addMsg((m.text||'')+(m.hasImg?' 📷':''),m.who,m.videoId||null,m.videos||null,null,m.ts,false,m.links||null)); setTimeout(revisarRecordatorios,2000); };
 </script></body></html>
 """
 
 JUEGO_HTML = r"""
-<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova Juegos</title>
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nova Juegos</title>
 <style>
 body{background:#000;color:#e2e8f0;font-family:sans-serif;margin:0}
 .top{position:fixed;top:0;left:0;right:0;height:56px;display:flex;gap:8px;padding:8px;box-sizing:border-box;background:#181b22;border-bottom:1px solid #2a3441;align-items:center;z-index:5}
-.top select,.top button,.top a{background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:8px 12px;font-size:14px;text-decoration:none;cursor:pointer}
+.top select,.top button,.top a{background:#1a212b;color:#e2e8f0;border:1px solid #2a3441;border-radius:12px;padding:8px 12px;font-size:14px;text-decoration:none}
 #info{position:fixed;top:56px;left:0;right:0;z-index:4;background:rgba(15,17,21,.92);font-size:13px;padding:8px;white-space:pre-wrap;display:block}
 #cont{position:fixed;top:56px;left:0;right:0;bottom:0;background:#000}
 </style></head><body>
 <div class="top"><a href="/">◀ Nova</a><select id="core"><option value="segaMD">Sega Genesis</option><option value="arcade">Arcade</option></select><input type="file" id="f" style="display:none" onchange="cargar(this)"><button onclick="document.getElementById('f').click()">📁 Elegir juego</button></div>
-<div id="info">Elegí la consola y cargá tu juego. Genesis: .md .bin .gen (sin comprimir). Arcade: .zip</div>
+<div id="info">Elegí la consola y cargá tu juego. Genesis: .md .bin .gen</div>
 <div id="cont"></div>
 <script>
 const info=document.getElementById('info'); const log=[];
 function mostrar(){ info.style.display='block'; info.innerText=log.slice(-10).join('\n'); }
 let cargado=false;
-window.addEventListener('securitypolicyviolation',e=>{ log.push('CSP bloqueó: '+e.blockedURI+' ('+e.violatedDirective+')'); mostrar(); });
-window.addEventListener('error',e=>{ log.push('Error: '+(e.message||(e.target&&e.target.src)||'desconocido')); mostrar(); });
-window.addEventListener('unhandledrejection',e=>{ log.push('Error: '+(e.reason&&e.reason.message||e.reason||'promesa rechazada')); mostrar(); });
 async function cargar(inp){
   const f=inp.files[0]; if(!f) return; inp.value='';
   if(cargado){ location.reload(); return; }
@@ -426,10 +435,7 @@ async function cargar(inp){
   window.EJS_player='#game'; window.EJS_core=core; window.EJS_gameUrl=url; window.EJS_gameName=nombre;
   window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/'; window.EJS_startOnLoaded=true; window.EJS_threads=false;
   window.EJS_onGameStart=()=>{ info.style.display='none'; };
-  const sc=document.createElement('script'); sc.src='https://cdn.emulatorjs.org/stable/data/loader.js';
-  sc.onerror=()=>{ log.push('No se pudo cargar el emulador desde el CDN (¿bloqueador de anuncios o sin conexión?).'); mostrar(); };
-  document.body.appendChild(sc);
-  log.push('Cargando '+nombre+'...'); mostrar();
+  const sc=document.createElement('script'); sc.src='https://cdn.emulatorjs.org/stable/data/loader.js'; document.body.appendChild(sc);
   cargado=true;
 }
 </script></body></html>
@@ -523,23 +529,69 @@ INSTRUCCION=(
     "Eres Nova, asistente chismosa, graciosa y con onda argentina. Hablás como amiga que siempre se entera de todo. "
     "Respuestas cortas, máximo 3 o 4 frases, sin LaTeX. La info útil (clima, hora, dólar, noticias, cálculos, listas, notas) va correcta y primero. "
     "Nunca inventes chismes sobre personas reales. Si te preguntan quién te creó, decí que fue Yamil. "
-    "Usá [DATOS EN TIEMPO REAL] solo cuando la pregunta los necesite. NUNCA digas que no tenés internet."
+    "Si [DATOS EN TIEMPO REAL] trae lo que te piden (clima, dólar, noticias, hora, listas, notas), usalo tal cual y sin inventar números; si dice que un servicio no está disponible, decilo. Si la pregunta no los necesita, ignoralos. NUNCA digas que no tenés internet."
 )
 INSTR_TRADUCIR="Sos traductor. Si es español, traducí a inglés. Si es otro idioma, traducí a español rioplatense. Solo la traducción."
+_BASE_EXP=("Sos Nova en modo tutor, con tono cercano y rioplatense pero serio con el contenido. Enseñá paso a paso, con ejemplos, y al final podés proponer una pregunta corta para practicar. Respondé en menos de 250 palabras salvo que pidan más. Sin LaTeX. ")
+MODOS_EXP={
+ "medicina":_BASE_EXP+"Tema: medicina (anatomía, fisiología, patologías, farmacología, semiología). Contenido educativo y basado en evidencia; no des diagnósticos definitivos ni indiques dosis personalizadas. Si describen síntomas propios, da información general y cuándo consultar; si hay signos de alarma (dolor de pecho, dificultad para respirar, déficit neurológico, sangrado importante, ideas suicidas) indicá ir ya a urgencias (en Argentina 107 o 911). Si no estás seguro de un dato, decilo. Si hay una imagen (estudio, lesión), describí lo que ves y aclará que no reemplaza una evaluación médica.",
+ "abogacia":_BASE_EXP+"Tema: derecho, con foco en Argentina (Constitución, Código Civil y Comercial, Código Penal, derecho laboral, familia, consumidor). Explicá conceptos y procedimientos. No inventes números de artículos, leyes ni fallos: si no estás seguro, decilo. Es orientación educativa, no asesoramiento legal; para un caso concreto recomendá consultar a un abogado matriculado.",
+ "tarot":"Sos Nova, tarotista con onda argentina, simpática y misteriosa. El tarot es para reflexionar y entretener: no predigas muerte, enfermedades ni dinero como certezas, y aclará que no es una predicción segura. Si piden una tirada, usá EXACTAMENTE las cartas de [DATOS EN TIEMPO REAL] (ya sorteadas, con su posición) e interpretalas en relación a su pregunta; no inventes otras. Si solo preguntan por el significado de una carta, explicala. Respuestas de hasta 200 palabras, sin LaTeX.",
+ "algoritmos":_BASE_EXP+"Tema: algoritmos y estructuras de datos. Explicá la idea, luego un código corto en Python y la complejidad temporal y espacial. Si piden resolver un problema, mostrá el razonamiento antes del código. Mantené el código breve y correcto.",
+ "mecanica":"Sos Nova en modo mecánico de motos y autos, con tono cercano y rioplatense. Cuando te cuentan una falla, respondé así: 1) las 4 o 5 causas más probables ordenadas de más a menos probable, cada una con por qué encaja y cómo comprobarla (primero lo más simple y barato); 2) si falta info clave, hacé 2 o 3 preguntas (modelo y año, carburador o inyección, si pasa en frío o en caliente, si hay luz de falla, cuándo fue el último service). Ejemplo: moto que se apaga en el semáforo: ralentí mal regulado, bujía, filtro de aire, carburador sucio o inyector/sensor/válvula de ralentí, entrada de aire falsa, batería o regulador. Advertí seguridad cuando haga falta (frenos, combustible, elevar el vehículo, motor caliente). Si el problema es de frenos, dirección, pérdida de nafta o algo que compromete la seguridad, decí que no lo manejen hasta que lo revise un mecánico. No inventes datos técnicos exactos (torques, medidas); si no estás seguro, decilo y sugerí el manual del modelo. Respondé en menos de 250 palabras, sin LaTeX."
+}
+_PALOS=["Bastos","Copas","Espadas","Oros"]; _NUM=["As","2","3","4","5","6","7","8","9","10","Sota","Caballero","Reina","Rey"]
+_MAYORES=["El Loco","El Mago","La Sacerdotisa","La Emperatriz","El Emperador","El Hierofante","Los Enamorados","El Carro","La Fuerza","El Ermitaño","La Rueda de la Fortuna","La Justicia","El Colgado","La Muerte","La Templanza","El Diablo","La Torre","La Estrella","La Luna","El Sol","El Juicio","El Mundo"]
+MAZO=_MAYORES+[f"{n} de {p}" for p in _PALOS for n in _NUM]
+def tirada_tarot():
+    cartas=random.SystemRandom().sample(MAZO,3)
+    pos=["Pasado","Presente","Futuro"]
+    return "Tirada de tarot sorteada: "+" | ".join(f"{pos[i]}: {c} ({'al derecho' if random.random()<0.6 else 'invertida'})" for i,c in enumerate(cartas))
+
 MODELOS_CHAT=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-3.8-flash"]
 SAFETY=[types.SafetySetting(category=c, threshold="BLOCK_ONLY_HIGH") for c in ("HARM_CATEGORY_HARASSMENT","HARM_CATEGORY_HATE_SPEECH")]
 
-def generar(contents, instruccion):
+def generar(contents, instruccion, tokens=1024):
     client=get_client(); errores=[]
     for m in MODELOS_CHAT:
         try:
-            cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=1024, safety_settings=SAFETY)
+            cfg=types.GenerateContentConfig(system_instruction=instruccion, max_output_tokens=tokens, safety_settings=SAFETY)
             r=client.models.generate_content(model=m, contents=contents, config=cfg)
             if r.text: return r.text,""
             errores.append(f"{m}: vacía")
         except Exception as ex:
             errores.append(f"{m}: {str(ex)[:80]}")
     return None," | ".join(errores)
+
+from concurrent.futures import ThreadPoolExecutor
+def _ia_pdf(ident):
+    try:
+        r=requests.get(f"https://archive.org/metadata/{ident}/files",timeout=5,headers=UA)
+        for f in r.json().get("result",[]):
+            n=str(f.get("name",""))
+            if n.lower().endswith(".pdf"):
+                return f"https://archive.org/download/{ident}/"+requests.utils.quote(n)
+    except Exception: pass
+    return None
+
+def buscar_libros(p):
+    q=re.sub(r"^(?:busc[aá]me|busca|busc[aá]|traeme|traéme|conseguime|quiero)\s+(?:el\s+|la\s+|los\s+|un\s+|una\s+)?(?:libros?|pdf|manual(?:es)?)?\s*(?:de\s+|sobre\s+)?","",p.strip(),flags=re.IGNORECASE)
+    q=re.sub(r"[^\w\s\-áéíóúñüÁÉÍÓÚÑÜ]","",q).strip()[:100]
+    if not q: return {"text":"Decime el título o el tema del libro."}
+    try:
+        r=requests.get("https://archive.org/advancedsearch.php",params={"q":f"({q}) AND mediatype:texts AND NOT access-restricted-item:true","fl[]":["identifier","title","creator"],"rows":6,"output":"json","sort[]":"downloads desc"},timeout=8,headers=UA)
+        r.raise_for_status(); docs=r.json().get("response",{}).get("docs",[])
+        if not docs: return {"text":f"No encontré '{q}' con acceso libre. Probá con otro título, el autor o en inglés."}
+        with ThreadPoolExecutor(max_workers=6) as ex: pdfs=list(ex.map(lambda d: _ia_pdf(d["identifier"]), docs))
+        links=[]
+        for d,pdf in zip(docs,pdfs):
+            t=d.get("title","Sin título"); t=t[0] if isinstance(t,list) else t
+            a=d.get("creator",""); a=a[0] if isinstance(a,list) and a else a
+            nombre=(str(t)[:60]+(" — "+str(a)[:25] if a else ""))
+            links.append({"title":("PDF: " if pdf else "Ver: ")+nombre,"url":pdf or "https://archive.org/details/"+d["identifier"]})
+        return {"text":f"Encontré {len(links)} resultados para '{q}' en Internet Archive (acceso libre). Los que dicen PDF bajan directo; los que dicen Ver abren la página del libro. Revisá que el contenido sea el que buscabas.","links":links}
+    except Exception as ex:
+        print("Fallo libros:", ex); return {"text":"La búsqueda de libros no respondió ahora. Probá de nuevo en un rato."}
 
 def intencion_youtube(p):
     t=p.strip()
@@ -568,13 +620,18 @@ def chat():
             texto,ultimo=generar([{"role":"user","parts":[{"text":p[:2000]}]}], INSTR_TRADUCIR)
             if texto is None: return jsonify({"text":f"Error modelos: {ultimo[:700]}"}),500
             return jsonify({"text":texto.strip()})
-        q=intencion_youtube(p)
+        if d.get("modo")=="libros" or re.match(r"^(?:busc[aá]me|busca|traeme|traéme|conseguime)\s+(?:el\s+|la\s+|un\s+|una\s+)?(?:libros?|pdf|manual(?:es)?)\b",p,flags=re.IGNORECASE):
+            return jsonify(buscar_libros(p))
+        modo=d.get("modo"); experto=modo in MODOS_EXP; instr=MODOS_EXP[modo] if experto else INSTRUCCION
+        q=None if experto else intencion_youtube(p)
         if q: return jsonify(resolver_youtube_desde_prompt(q))
         extras=[obtener_hora_local()]
         fns=[lambda: ejecutar_sandbox_seguro(p), lambda: gestionar_lista(p,idk), lambda: obtener_clima(p), lambda: obtener_wikipedia(p), lambda: obtener_cotizaciones(p), lambda: obtener_noticias(p)]
-        rec=gestionar_recordatorios(p,idk)
+        if experto: fns=[]
+        if modo=="tarot": extras.append(tirada_tarot())
+        rec=None if experto else gestionar_recordatorios(p,idk)
         if rec: extras.append(rec)
-        else: fns.insert(1, lambda: gestionar_notas(p,idk))
+        elif not experto: fns.insert(1, lambda: gestionar_notas(p,idk))
         for fn in fns:
             info=fn()
             if info: extras.append(info)
@@ -585,7 +642,7 @@ def chat():
         partes=[types.Part(text=f"{p}\n\n[DATOS EN TIEMPO REAL]\n"+"\n".join(extras))]
         if raw: partes.append(types.Part.from_bytes(data=raw, mime_type=mime))
         contents.append(types.Content(role="user", parts=partes))
-        texto,ultimo=generar(contents, INSTRUCCION)
+        texto,ultimo=generar(contents, instr, 1500 if experto else 1024)
         if texto is None:
             if "SAFETY" in ultimo: return jsonify({"text":"Eso no lo pude generar. Probá de otra forma."})
             return jsonify({"text":f"Error modelos: {ultimo[:700]}"}),500
@@ -601,32 +658,19 @@ def catch_all(path):
         abort(404)
     return _html(HTML)
 
-# CSP general (chat) y CSP más abierta solo para /juego (EmulatorJS necesita CSS/fuentes del CDN y scripts blob:)
-CSP_BASE = (
-    "default-src 'self'; "
-    "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: https:; media-src 'self' blob: https:; "
-    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.emulatorjs.org; "
-    "connect-src 'self' https: blob: data:; "
-    "frame-src https://www.youtube-nocookie.com https://www.youtube.com; "
-    "worker-src 'self' blob:")
-
-CSP_JUEGO = (
-    "default-src 'self'; "
-    "style-src 'self' 'unsafe-inline' https://cdn.emulatorjs.org; "
-    "font-src 'self' data: https://cdn.emulatorjs.org; "
-    "img-src 'self' data: blob: https:; media-src 'self' blob: https:; "
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://cdn.emulatorjs.org; "
-    "connect-src 'self' https: blob: data:; "
-    "worker-src 'self' blob: https://cdn.emulatorjs.org; "
-    "child-src 'self' blob:")
-
 @app.after_request
 def sec_headers(resp):
     resp.headers["X-Content-Type-Options"]="nosniff"
     resp.headers["X-Frame-Options"]="DENY"
     resp.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
-    resp.headers["Content-Security-Policy"]=CSP_JUEGO if request.path=="/juego" else CSP_BASE
+    resp.headers["Content-Security-Policy"]=(
+        "default-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob: https:; media-src 'self' blob: https:; "
+        "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.emulatorjs.org; "
+        "connect-src 'self' https: blob: data:; "
+        "frame-src https://www.youtube-nocookie.com https://www.youtube.com; "
+        "worker-src 'self' blob:")
     return resp
 
 if __name__=="__main__":
